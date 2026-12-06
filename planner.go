@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/7mind/gore/internal/solver"
 )
@@ -277,18 +278,58 @@ func (cm *compiledModule) order(sol *solver.Solution, deps func(key int32) []int
 
 // ---- the injector ----
 
-// Injector makes plans from modules and, later, executes them.
+// Injector makes plans from modules and executes them.
 //
-// An injector holds no state of its own between calls and may be used from several goroutines.
-// The zero Injector is ready to use.
+// An injector is immutable and may be used from several goroutines at once. The zero Injector is
+// ready to use: it has no parent locator.
 type Injector struct {
-	// provided tells which keys are available from outside the module, so that a plan may import
-	// them; nil means none.
+	parent         *Locator
+	cleanupTimeout time.Duration
+	// provided replaces the parent locator as the answer to "which keys come from outside"; it
+	// lets the planner be tested without one.
 	provided func(Key) bool
 }
 
+// InjectorOption configures an [Injector].
+type InjectorOption func(*Injector)
+
+// Inherit makes the components of a locator available to everything the injector plans and
+// produces: a key that the module does not bind is taken from the parent, and a key that neither
+// has is a planning error. The locators the injector produces are children of the parent and must
+// be closed before it.
+func Inherit(parent *Locator) InjectorOption {
+	return func(inj *Injector) { inj.parent = parent }
+}
+
+// CleanupTimeout bounds the time that releasing takes when the injector itself has to release:
+// after a failed Produce and at the end of Run. The release functions then receive a context with
+// that deadline. Without the option their context has no deadline. In both cases it is not
+// cancelled when the context of the call is, so that a cancelled application can still clean up.
+func CleanupTimeout(d time.Duration) InjectorOption {
+	return func(inj *Injector) { inj.cleanupTimeout = d }
+}
+
 // NewInjector returns an injector.
-func NewInjector() *Injector { return &Injector{} }
+func NewInjector(options ...InjectorOption) *Injector {
+	inj := &Injector{}
+	for _, o := range options {
+		o(inj)
+	}
+	return inj
+}
+
+// outside tells which keys the surroundings of the injector provide; nil means none.
+func (inj *Injector) outside() func(Key) bool {
+	switch {
+	case inj == nil:
+		return nil
+	case inj.provided != nil:
+		return inj.provided
+	case inj.parent != nil:
+		return inj.parent.has
+	}
+	return nil
+}
 
 // Plan decides which bindings of the module construct the roots under the activation, and in which
 // order. It runs no constructor: a plan is computed from the declared dependencies alone.
@@ -317,11 +358,7 @@ func (inj *Injector) Plan(m Module, activation Activation, roots ...Key) (*Plan,
 			return nil, fmt.Errorf("root %d: %w", i, err)
 		}
 	}
-	var provided func(Key) bool
-	if inj != nil {
-		provided = inj.provided
-	}
-	cm, err := compile(m, roots, space, provided)
+	cm, err := compile(m, roots, space, inj.outside())
 	if err != nil {
 		return nil, err
 	}
