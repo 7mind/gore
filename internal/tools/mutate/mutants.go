@@ -5,6 +5,9 @@ package main
 
 var solverTests = []string{"./internal/solver/", "./internal/conformance/corpus/"}
 
+// the tests of the public package
+var rootTests = []string{"./"}
+
 var mutants = []Mutant{
 	// ---- the selection rule (docs/activation-semantics.md) ----
 	{
@@ -148,5 +151,177 @@ var mutants = []Mutant{
 		Old:   "\t\t\tcase seen[t.Axis]:\n\t\t\t\tbad(\"binding %d has two tags on axis %d\", i, t.Axis)\n",
 		New:   "",
 		Tests: solverTests,
+	},
+
+	// ---- Functoid (the doc comments of functoid.go, provider.go, factory.go) ----
+	{
+		Name:  "functoid: the result need not be assignable to the bound type",
+		File:  "functoid.go",
+		Old:   "\tif want := reflect.TypeFor[T](); !p.out.AssignableTo(want) {",
+		New:   "\tif want := reflect.TypeFor[T](); false && !p.out.AssignableTo(want) {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a variadic constructor is accepted",
+		File:  "provider.go",
+		Old:   "\tif t.IsVariadic() {\n\t\treturn nil, fmt.Errorf(\"variadic constructors",
+		New:   "\tif false {\n\t\treturn nil, fmt.Errorf(\"variadic constructors",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a resource constructor is accepted as a plain one",
+		File:  "provider.go",
+		Old:   "\tif s.shape != shapeValue && !allowResource {",
+		New:   "\tif false {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: the error of a constructor is ignored",
+		File:  "provider.go",
+		Old:   "\t\tif s.fallible && !res[last].IsNil() {",
+		New:   "\t\tif false && !res[last].IsNil() {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a nil interface argument is passed to reflection as it is",
+		File:  "provider.go",
+		Old:   "\t\t\tout[i] = reflect.Zero(t.In(i))\n",
+		New:   "\t\t\tout[i] = reflect.ValueOf(a)\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a nil argument is type-asserted in a typed adapter",
+		File:  "provider.go",
+		Old:   "\tif v == nil {\n\t\tvar zero A\n\t\treturn zero\n\t}\n\treturn v.(A)",
+		New:   "\treturn v.(A)",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: dependencies are listed once per position",
+		File:  "provider.go",
+		Old:   "\t\tif prm.kind == paramContext || seen[prm.Key] {",
+		New:   "\t\tif prm.kind == paramContext {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: the context counts as a dependency",
+		File:  "provider.go",
+		Old:   "\t\tif prm.kind == paramContext || seen[prm.Key] {",
+		New:   "\t\tif seen[prm.Key] {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: an added dependency is passed to the function",
+		File:  "provider.go",
+		Old:   "\t\tcase s.skip:\n",
+		New:   "\t\tcase s.skip && s.n == 0:\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: Map2 splits the arguments at the parameter count",
+		File:  "functoid.go",
+		Old:   "\tsplit := pa.arity()\n",
+		New:   "\tsplit := len(pa.params)\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: annotating by type accepts several matches",
+		File:  "functoid.go",
+		Old:   "\tif len(hits) != 1 {",
+		New:   "\tif len(hits) == 0 {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a reference to an unrelated type is accepted",
+		File:  "functoid.go",
+		Old:   "\tif !key.Type.AssignableTo(t) {",
+		New:   "\tif false {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a tagged struct parameter is one component",
+		File:  "provider.go",
+		Old:   "\t\tcase paramObject(t):\n",
+		New:   "\t\tcase false && paramObject(t):\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "functoid: a field tagged di:\"-\" is injected",
+		File:  "provider.go",
+		Old:   "\t\tif tag == \"-\" {\n\t\t\tcontinue\n\t\t}\n",
+		New:   "",
+		Tests: rootTests,
+	},
+	// ---- resources ----
+	{
+		Name:  "resource: the cleanup of a constructor is dropped",
+		File:  "provider.go",
+		Old:   "\t\t\treturn res[0].Interface(), toRelease(res[s.cleanup]), nil\n",
+		New:   "\t\t\treturn res[0].Interface(), nil, nil\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "resource: the release of a lifecycle is dropped",
+		File:  "lifecycle.go",
+		Old:   "\treturn v, func(ctx context.Context) error { return l.Release(ctx, v) }, nil\n",
+		New:   "\treturn v, nil, nil\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "resource: two acquisitions are released in the order they were made",
+		File:  "functoid.go",
+		Old:   "return errors.Join(second(ctx), first(ctx))",
+		New:   "return errors.Join(first(ctx), second(ctx))",
+		Tests: rootTests,
+	},
+	{
+		Name:  "resource: the first acquisition leaks when the second fails",
+		File:  "functoid.go",
+		Old:   "\t\t\tif relA != nil {\n\t\t\t\terr = errors.Join(err, relA(context.WithoutCancel(ctx)))\n\t\t\t}\n",
+		New:   "",
+		Tests: rootTests,
+	},
+	{
+		Name:  "resource: a panic after acquisition leaks the resource",
+		File:  "functoid.go",
+		Old:   "\t\tif rel != nil {\n\t\t\t_ = rel(context.Background())\n\t\t}\n\t\tpanic(r)",
+		New:   "\t\tpanic(r)",
+		Tests: rootTests,
+	},
+	// ---- assisted injection ----
+	{
+		Name:  "factory: a constructor that can fail behind a factory that cannot report it",
+		File:  "factory.go",
+		Old:   "\tif sig.fallible && !factoryFallible {",
+		New:   "\tif false {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "factory: the caller's parameters are also dependencies of the factory",
+		File:  "factory.go",
+		Old:   "\t\tif source[i] != -1 {\n\t\t\tcontinue\n\t\t}\n\t\tif ct.In(i) == contextType {",
+		New:   "\t\tif ct.In(i) == contextType {",
+		Tests: rootTests,
+	},
+	{
+		Name:  "factory: a type the constructor takes twice is matched silently",
+		File:  "factory.go",
+		Old:   "\t\t\tif fed[j] {\n",
+		New:   "\t\t\tif false {\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "factory: a parameter of the factory that nothing consumes is accepted",
+		File:  "factory.go",
+		Old:   "\t\t\tif !fed[j] {\n",
+		New:   "\t\t\tif false {\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "factory: a context the factory does not supply is taken from nowhere",
+		File:  "factory.go",
+		Old:   "\t\tif ct.In(i) == contextType {\n\t\t\treturn nil, fmt.Errorf(",
+		New:   "\t\tif false {\n\t\t\treturn nil, fmt.Errorf(",
+		Tests: rootTests,
 	},
 }
