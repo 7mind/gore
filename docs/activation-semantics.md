@@ -96,6 +96,74 @@ Planning under a partial activation is legitimate, and two facts about it hold. 
 "Planning succeeds under every complete activation" and "planning succeeds under this partial
 activation" are different properties and neither implies the other. The verifier checks the first.
 
+## Verification
+
+Verification answers one question without constructing anything: does planning the roots succeed
+under **every permitted complete activation**? The activations are all combinations of the declared
+choices of the axes that the bindings and the exclusions mention. An **exclusion** is a conjunction
+of choices; a complete activation that has all the choices of some exclusion is not permitted.
+
+The verdict is exact. It is the verdict of planning under each permitted complete activation in
+turn, and `TestVerifyAgreesWithExhaustivePlanning` compares the two on random problems, with
+cycles, exclusions, provided keys and fallbacks.
+
+### Method
+
+The activations are not enumerated. For every key the verifier keeps the **partial** activations
+under which planning reaches the key, starting with the empty one for the roots. To examine a key
+under a partial activation it applies the selection rule; when the tags of some binding of the key
+are undetermined, it examines the key under each choice of that axis instead. Otherwise the outcome
+is the same for every completion, and the dependencies of what was selected are reached under the
+same partial activation. A partial activation that a more general one of the same key covers is
+dropped, and keys are taken in dependency order so that the general ones arrive first. A partial
+activation is thus refined only on the axes that the bindings on the way actually test.
+
+Exclusions need care in one place. A partial activation is skipped when one exclusion forbids all
+its completions. Several exclusions can forbid all of them only together; that is found by looking
+for a permitted completion before anything is concluded, and without one nothing is concluded:
+neither a failure nor that the dependencies are reached.
+
+A cycle in the union of all possible dependencies is a failure only if one activation selects all
+its edges. After the pass above, the keys that can depend on each other at all are searched depth
+first under the partial activations that reach them, refining as before; a key met again on the
+current path closes a cycle under the activation at hand.
+
+The work is counted in pairs of a key and a partial activation. A module can be built on which
+their number explodes, so there is a budget; when it is exhausted the verdict is **incomplete**,
+which is not a success.
+
+### What is reported
+
+- Every distinct **failure** once: a missing binding, a conflict, a modification of a key that
+  nothing makes, or a cycle. It comes with the partial activation under which it was first found,
+  the number of partial activations under which it was found, and a **counterexample**: one
+  permitted complete activation under which planning fails that way.
+- The bindings that are **never selected although they could be**: the key is reached under some
+  permitted activation, some permitted activation satisfies the tags of the binding, and no
+  permitted activation selects it. Typical cases are a default beside bindings for every choice of
+  an axis, and a binding whose tags never hold where its key is needed. A binding whose tags the
+  exclusions forbid is not reported, and neither are the bindings of keys that the roots never
+  reach. By default an unused binding fails verification.
+
+### The upstream verifier
+
+Upstream's `PlanVerifier` checks axes one at a time and takes the choices of an axis from the tags
+it sees. `internal/conformance/oracle/verifier-repro.in` and `.out` record its answers and the
+answers of the upstream planner for four small modules (distage-core 1.2.25, no exclusions):
+
+| Module | Upstream verifier | Upstream planner |
+| --- | --- | --- |
+| `k` under `{x0:v1, x2:v1}` and under `{x0:v0}` | passes | under `x0:v1, x2:v0` the key is left unbound |
+| `k` under `{x0:v1, x1:v0}` and under `{x0:v0, x1:v1}` | passes | unbound under `x0:v0, x1:v0` and `x0:v1, x1:v1` |
+| `k` untagged and under `{repo:prod}`; `dummy` occurs nowhere | fails: the default is shadowed | under `repo:dummy` the default is selected |
+| the same, with `repo:dummy` on a binding of an unrelated key | passes | the same |
+
+In 3,000 random modules of the kind the corpus uses, the upstream verifier passed 14 in which the
+upstream planner leaves a reached key unbound under some complete activation, and failed 178 that
+plan under every complete activation. That comparison was made once, with the prototype of this
+verifier, and is not part of the test suite. The transcribed expectations of upstream's
+`PlanVerifierTest` are in `TestUpstreamVerifierExpectations`, with the upstream verdict beside each.
+
 ## Conformance
 
 `internal/conformance/corpus/distage-1.2.25.txt.gz` holds 56,459 questions and the answers of
@@ -136,7 +204,5 @@ The file states the artifact, the seed and the digest of the driver `oracle/orac
 | 5 | A mutator without a definition is planned into a degenerate chain | A planning error | The upstream result refers to itself |
 | 6 | Cycles are resolved with proxies | A planning error | Go has no runtime proxies |
 | 7 | The choices of an axis are those that tags mention | Declared with the axis | A choice nobody mentions is still a configuration |
-
-`internal/conformance/oracle/verifier-repro.in` and `.out` record four small modules on which the
-upstream `PlanVerifier` and the upstream planner disagree; they motivate the verifier of this port
-and are discussed with it.
+| 8 | The verifier checks each axis on its own | Exact: the verdict of planning under every permitted complete activation | The first two modules of the table under "The upstream verifier" |
+| 9 | A shadowed binding is a verification failure; so is a binding on an axis that is not saturated | One notion: a binding that is never selected although it could be | Both upstream checks approximate it |

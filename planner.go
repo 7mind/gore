@@ -16,6 +16,7 @@ type compiledModule struct {
 	keys     []Key
 	keyIndex map[Key]int32
 	// axes and their choices, by the first declaration of every axis name
+	axes        []*axisDef
 	axisIndex   map[string]int32
 	choiceIndex []map[string]int32
 	// bindings maps a binding of the problem to the binding of the module and its position there
@@ -43,6 +44,7 @@ func compile(m Module, roots []Key, space *axisSpace, provided func(Key) bool) (
 	p := &solver.Problem{}
 	for _, name := range space.names {
 		cm.axisIndex[name] = int32(len(p.Axes))
+		cm.axes = append(cm.axes, space.defs[name])
 		choices := map[string]int32{}
 		for i, v := range space.defs[name].choices {
 			choices[v] = int32(i)
@@ -71,10 +73,7 @@ func compile(m Module, roots []Key, space *axisSpace, provided func(Key) bool) (
 		default:
 			sb.Kind = solver.Define
 		}
-		for _, t := range b.Tags {
-			axis := cm.axisIndex[t.axis.name]
-			sb.Tags = append(sb.Tags, solver.Point{Axis: axis, Choice: cm.choiceIndex[axis][t.value]})
-		}
+		sb.Tags = cm.points(b.Tags)
 		for _, d := range b.Provider.Dependencies() {
 			// a modification receives the component it modifies; that is not a dependency
 			if b.Kind == ModifyBinding && d == b.Key {
@@ -121,11 +120,31 @@ func (cm *compiledModule) activation(a Activation) solver.Activation {
 	for i := range out {
 		out[i] = solver.Unset
 	}
-	for _, c := range a.choices {
-		axis := cm.axisIndex[c.axis.name]
-		out[axis] = cm.choiceIndex[axis][c.value]
+	for _, pt := range cm.points(a.choices) {
+		out[pt.Axis] = pt.Choice
 	}
 	return out
+}
+
+// points translates a valid conjunction of choices whose axes are in the space.
+func (cm *compiledModule) points(choices []Choice) []solver.Point {
+	out := make([]solver.Point, 0, len(choices))
+	for _, c := range choices {
+		axis := cm.axisIndex[c.axis.name]
+		out = append(out, solver.Point{Axis: axis, Choice: cm.choiceIndex[axis][c.value]})
+	}
+	return out
+}
+
+// activationOf translates an activation of the solver back; axes without a choice are left out.
+func (cm *compiledModule) activationOf(a solver.Activation) Activation {
+	var choices []Choice
+	for axis, ch := range a {
+		if ch != solver.Unset {
+			choices = append(choices, Choice{axis: cm.axes[axis], value: cm.axes[axis].choices[ch]})
+		}
+	}
+	return Activation{choices: choices}
 }
 
 func (cm *compiledModule) keysOf(idx []int32) []Key {
@@ -155,53 +174,49 @@ func selected(sol *solver.Solution, key int32) []int32 {
 	return append(out, sol.Members[key]...)
 }
 
-// issues translates the failures of a solution.
-func (cm *compiledModule) issues(sol *solver.Solution) []Issue {
+// issue translates one failure of a solution.
+func (cm *compiledModule) issue(sol *solver.Solution, is solver.Issue) Issue {
 	p := cm.c.Problem()
-	out := make([]Issue, 0, len(sol.Issues))
-	for _, is := range sol.Issues {
-		issue := Issue{Key: cm.keys[is.Key], Path: cm.keysOf(sol.Path(is.Key)), Bindings: cm.views(is.Bindings)}
-		switch is.Kind {
-		case solver.Missing:
-			issue.Kind = MissingBinding
-			// the bindings of the key before it on the path that ask for it
-			if parent := sol.Parent[is.Key]; parent != solver.None {
-				for _, b := range selected(sol, parent) {
-					for _, d := range p.Bindings[b].Deps {
-						if d == is.Key {
-							issue.Bindings = append(issue.Bindings, cm.bindings[b].view())
-							break
-						}
-					}
-				}
-			}
-		case solver.Conflict:
-			issue.Kind = ConflictingBindings
-		case solver.UndeterminedElement, solver.UndeterminedMutator:
-			issue.Kind = UnsetAxis
-			for name, i := range cm.axisIndex {
-				if i == is.Axis {
-					issue.Axis = name
-				}
-			}
-		case solver.MutatorWithoutDefinition:
-			issue.Kind = ModificationWithoutBinding
-		case solver.Cycle:
-			issue.Kind = DependencyCycle
-			issue.Cycle = cm.keysOf(is.Cycle)
-			for i, k := range is.Cycle {
-				next := is.Cycle[(i+1)%len(is.Cycle)]
-				for _, b := range selected(sol, k) {
-					for _, d := range p.Bindings[b].Deps {
-						if d == next {
-							issue.Bindings = append(issue.Bindings, cm.bindings[b].view())
-							break
-						}
-					}
+	issue := Issue{Key: cm.keys[is.Key], Path: cm.keysOf(sol.Path(is.Key)), Bindings: cm.views(is.Bindings)}
+	// the bindings of a key that ask for another key
+	asking := func(key, dep int32) {
+		for _, b := range selected(sol, key) {
+			for _, d := range p.Bindings[b].Deps {
+				if d == dep {
+					issue.Bindings = append(issue.Bindings, cm.bindings[b].view())
+					break
 				}
 			}
 		}
-		out = append(out, issue)
+	}
+	switch is.Kind {
+	case solver.Missing:
+		issue.Kind = MissingBinding
+		if parent := sol.Parent[is.Key]; parent != solver.None {
+			asking(parent, is.Key)
+		}
+	case solver.Conflict:
+		issue.Kind = ConflictingBindings
+	case solver.UndeterminedElement, solver.UndeterminedMutator:
+		issue.Kind = UnsetAxis
+		issue.Axis = cm.axes[is.Axis].name
+	case solver.MutatorWithoutDefinition:
+		issue.Kind = ModificationWithoutBinding
+	case solver.Cycle:
+		issue.Kind = DependencyCycle
+		issue.Cycle = cm.keysOf(is.Cycle)
+		for i, k := range is.Cycle {
+			asking(k, is.Cycle[(i+1)%len(is.Cycle)])
+		}
+	}
+	return issue
+}
+
+// issues translates the failures of a solution.
+func (cm *compiledModule) issues(sol *solver.Solution) []Issue {
+	out := make([]Issue, 0, len(sol.Issues))
+	for _, is := range sol.Issues {
+		out = append(out, cm.issue(sol, is))
 	}
 	return out
 }

@@ -121,7 +121,8 @@ func run(filter string) error {
 }
 
 func goTest(dir string, patterns []string) (string, bool) {
-	cmd := exec.Command(goCommand(), append([]string{"test", "-count=1"}, patterns...)...)
+	// -short leaves out only the tests of sheer size, which no mutant needs
+	cmd := exec.Command(goCommand(), append([]string{"test", "-count=1", "-short"}, patterns...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
