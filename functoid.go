@@ -42,12 +42,83 @@ type anyFunctoid interface {
 
 func failed[T any](err error) Functoid[T] { return Functoid[T]{err: err} }
 
-// checkAssignable verifies that a provider's result can be used as a T.
-func checkAssignable[T any](p *Provider) error {
-	if want := reflect.TypeFor[T](); !p.out.AssignableTo(want) {
+// checkAssignable verifies that a provider's result can be used as a value of type want.
+func checkAssignable(p *Provider, want reflect.Type) error {
+	if !p.out.AssignableTo(want) {
 		return fmt.Errorf("%s produces %s, which is not assignable to %s", p.name, p.out, want)
 	}
 	return nil
+}
+
+// plainProvider turns what From accepts into a provider: a functoid, or a constructor that is
+// inspected by reflection.
+func plainProvider(constructor any) (*Provider, error) {
+	switch c := constructor.(type) {
+	case anyFunctoid:
+		return c.erased()
+	case erasedLifecycle:
+		return nil, errors.New("a Lifecycle is a resource: bind it with FromResource")
+	}
+	return extract(constructor, false)
+}
+
+// resourceProvider turns what FromResource accepts into a provider: a functoid that releases
+// something, a Lifecycle value, or a constructor with a cleanup among its results.
+func resourceProvider(constructor any) (*Provider, error) {
+	var p *Provider
+	var err error
+	switch c := constructor.(type) {
+	case anyFunctoid:
+		p, err = c.erased()
+	case erasedLifecycle:
+		p = &Provider{out: c.valueType(), resource: true, name: "Lifecycle[" + c.valueType().String() + "]"}
+		p.call = func(ctx context.Context, _ []any) (any, Release, error) { return c.acquire(ctx) }
+	default:
+		p, err = extract(constructor, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !p.resource {
+		return nil, fmt.Errorf("%s returns no cleanup: bind it with From", p.name)
+	}
+	return p, nil
+}
+
+// refProvider is the provider that passes on the component of another key as a value of type want.
+func refProvider(key Key, want reflect.Type) (*Provider, error) {
+	if key.Type == nil {
+		return nil, errors.New("the key has no type")
+	}
+	if !key.Type.AssignableTo(want) {
+		return nil, fmt.Errorf("%s is not assignable to %s", key, want)
+	}
+	return &Provider{
+		params: []Param{{Key: key}},
+		shapes: []argShape{{n: 1}},
+		out:    key.Type,
+		name:   "ref",
+		call:   func(_ context.Context, a []any) (any, Release, error) { return a[0], nil, nil },
+	}, nil
+}
+
+// valueProvider is the provider that needs nothing and produces v, a value of static type t.
+func valueProvider(v any, t reflect.Type) *Provider {
+	return &Provider{
+		out:  t,
+		name: "value",
+		call: func(context.Context, []any) (any, Release, error) { return v, nil, nil },
+	}
+}
+
+func build[T any](p *Provider, err error) Functoid[T] {
+	if err == nil {
+		err = checkAssignable(p, reflect.TypeFor[T]())
+	}
+	if err != nil {
+		return failed[T](err)
+	}
+	return Functoid[T]{p: p}
 }
 
 // Of extracts a functoid from a constructor of any arity by reflection.
@@ -56,16 +127,7 @@ func checkAssignable[T any](p *Provider) error {
 // not be variadic. Every parameter is a dependency on the unnamed key of its type, with two
 // exceptions: a [context.Context] receives the context of the provisioning call, and a struct with
 // `di:"..."` field tags is filled field by field (see [StructOf]).
-func Of[T any](constructor any) Functoid[T] {
-	p, err := extract(constructor, false)
-	if err == nil {
-		err = checkAssignable[T](p)
-	}
-	if err != nil {
-		return failed[T](err)
-	}
-	return Functoid[T]{p: p}
-}
+func Of[T any](constructor any) Functoid[T] { return build[T](extract(constructor, false)) }
 
 // Resource extracts a functoid from a constructor that acquires something to be released.
 //
@@ -78,35 +140,11 @@ func Of[T any](constructor any) Functoid[T] {
 //
 // A [Lifecycle] value itself is accepted too. The cleanup runs when the locator that holds the
 // value is closed, after everything that was created later has been released.
-func Resource[T any](constructor any) Functoid[T] {
-	var p *Provider
-	var err error
-	if lc, ok := constructor.(erasedLifecycle); ok {
-		p = &Provider{out: lc.valueType(), resource: true, name: "Lifecycle[" + lc.valueType().String() + "]"}
-		p.call = func(ctx context.Context, _ []any) (any, Release, error) { return lc.acquire(ctx) }
-	} else {
-		p, err = extract(constructor, true)
-	}
-	if err == nil && !p.resource {
-		err = fmt.Errorf("%s returns no cleanup: bind it with From", p.name)
-	}
-	if err == nil {
-		err = checkAssignable[T](p)
-	}
-	if err != nil {
-		return failed[T](err)
-	}
-	return Functoid[T]{p: p}
-}
+func Resource[T any](constructor any) Functoid[T] { return build[T](resourceProvider(constructor)) }
 
 // Pure is the functoid that needs nothing and produces v.
 func Pure[T any](v T) Functoid[T] {
-	t := reflect.TypeFor[T]()
-	return Functoid[T]{p: &Provider{
-		out:  t,
-		name: "value",
-		call: func(context.Context, []any) (any, Release, error) { return v, nil, nil },
-	}}
+	return Functoid[T]{p: valueProvider(v, reflect.TypeFor[T]())}
 }
 
 // Identity summons the component at the unnamed key of T.
@@ -115,20 +153,11 @@ func Identity[T any]() Functoid[T] { return IdentityKey[T](KeyOf[T]()) }
 // IdentityKey summons the component at key as a T. The type of the key must be assignable to T;
 // this is how one key is bound to another.
 func IdentityKey[T any](key Key) Functoid[T] {
-	t := reflect.TypeFor[T]()
-	if key.Type == nil {
-		return failed[T](errors.New("the key has no type"))
+	p, err := refProvider(key, reflect.TypeFor[T]())
+	if err != nil {
+		return failed[T](err)
 	}
-	if !key.Type.AssignableTo(t) {
-		return failed[T](fmt.Errorf("%s is not assignable to %s", key, t))
-	}
-	return Functoid[T]{p: &Provider{
-		params: []Param{{Key: key}},
-		shapes: []argShape{{n: 1}},
-		out:    key.Type,
-		name:   "ref",
-		call:   func(_ context.Context, a []any) (any, Release, error) { return a[0], nil, nil },
-	}}
+	return Functoid[T]{p: p}
 }
 
 // releaseOnPanic releases what was acquired if the code that follows panics: a resource must not
@@ -238,6 +267,23 @@ func FlatAp[A, B any](fa Functoid[A], ff Functoid[func(A) B]) Functoid[B] {
 	return Map2(fa, ff, func(a A, f func(A) B) B { return f(a) })
 }
 
+func addDependencies(p *Provider, keys []Key) (*Provider, error) {
+	q := *p
+	q.params = append([]Param(nil), p.params...)
+	q.shapes = append([]argShape(nil), p.shapes...)
+	for _, k := range keys {
+		if k.Type == nil {
+			return nil, errors.New("AddDependency: a key has no type")
+		}
+		if k.Type == contextType {
+			return nil, errors.New("AddDependency: context.Context is not a component")
+		}
+		q.params = append(q.params, Param{Key: k, kind: paramUnused})
+		q.shapes = append(q.shapes, argShape{n: 1, skip: true})
+	}
+	return &q, nil
+}
+
 // AddDependency declares further dependencies. They are constructed before the functoid runs and
 // are not passed to it.
 func AddDependency[T any](f Functoid[T], keys ...Key) Functoid[T] {
@@ -245,20 +291,11 @@ func AddDependency[T any](f Functoid[T], keys ...Key) Functoid[T] {
 	if err != nil {
 		return f
 	}
-	q := *p
-	q.params = append([]Param(nil), p.params...)
-	q.shapes = append([]argShape(nil), p.shapes...)
-	for _, k := range keys {
-		if k.Type == nil {
-			return failed[T](errors.New("AddDependency: a key has no type"))
-		}
-		if k.Type == contextType {
-			return failed[T](errors.New("AddDependency: context.Context is not a component"))
-		}
-		q.params = append(q.params, Param{Key: k, kind: paramUnused})
-		q.shapes = append(q.shapes, argShape{n: 1, skip: true})
+	q, err := addDependencies(p, keys)
+	if err != nil {
+		return failed[T](err)
 	}
-	return Functoid[T]{p: &q}
+	return Functoid[T]{p: q}
 }
 
 // AddDependency is the method form of the function [AddDependency].
