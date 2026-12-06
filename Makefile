@@ -3,7 +3,7 @@ GO ?= go
 GO126 ?=
 PKGS := ./...
 
-.PHONY: test race vet test126 check gen
+.PHONY: test race vet test126 check gen mutants record
 
 test:
 	$(GO) test $(PKGS)
@@ -23,3 +23,11 @@ check: vet test race test126
 
 gen:
 	$(GO) generate $(PKGS)
+
+# every mutant of the fixed list must be noticed by the tests
+mutants:
+	GO=$(GO) $(GO) run ./internal/tools/mutate
+
+# re-record the conformance corpus from the Scala implementation (scala-cli, network)
+record:
+	$(GO) run ./internal/conformance/cmd/record
