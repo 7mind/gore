@@ -706,3 +706,31 @@ func TestVerifyScale(t *testing.T) {
 		}
 	}
 }
+
+// FuzzVerify compares the verifier with exhaustive planning on problems that the fuzzer shapes:
+// it chooses the seed of the generator and which features the problem has.
+//
+//	go test -fuzz FuzzVerify -fuzztime 1m ./internal/solver/
+func FuzzVerify(f *testing.F) {
+	for seed := int64(0); seed < 16; seed++ {
+		f.Add(seed, uint16(seed*37))
+	}
+	f.Fuzz(func(t *testing.T, seed int64, bits uint16) {
+		s := shape{
+			cycles:    bits&1 != 0,
+			sets:      bits&2 != 0,
+			mutators:  bits&4 != 0,
+			outside:   bits&8 != 0,
+			maxKeys:   3 + int(bits>>4&7),
+			maxAxes:   1 + int(bits>>7&3),
+			exclusion: int(bits>>9) % 3,
+		}
+		r := rand.New(rand.NewSource(seed))
+		p := randomProblem(r, s)
+		c, err := solver.Compile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compare(t, fmt.Sprintf("seed %d, shape %+v", seed, s), c, randomExclusions(r, p, s.exclusion))
+	})
+}

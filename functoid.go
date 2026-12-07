@@ -388,7 +388,7 @@ func StructOf[T any]() Functoid[T] {
 		params: params,
 		shapes: []argShape{{n: len(params), build: buildStruct(st, fields, pointer)}},
 		out:    t,
-		name:   "struct " + st.String(),
+		name:   "struct " + typeName(st),
 		call:   func(_ context.Context, a []any) (any, Release, error) { return a[0], nil, nil },
 	}}
 }

@@ -114,7 +114,7 @@ func (p *Provider) String() string {
 		}
 	}
 	b.WriteString(") ")
-	b.WriteString(p.out.String())
+	b.WriteString(typeName(p.out))
 	return b.String()
 }
 

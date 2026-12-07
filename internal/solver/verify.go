@@ -245,16 +245,26 @@ func (vf *verifier) order() {
 
 // add records that a key is reached under a partial activation.
 func (vf *verifier) add(key int32, cube Activation) {
-	kept := vf.reach[key][:0:0]
-	for _, e := range vf.reach[key] {
+	entries := vf.reach[key]
+	covering := false
+	for _, e := range entries {
 		if subsumes(e.cube, cube) {
 			return // nothing new
 		}
-		if !subsumes(cube, e.cube) {
-			kept = append(kept, e)
-		}
+		covering = covering || subsumes(cube, e.cube)
 	}
-	vf.reach[key] = append(kept, entry{cube: cube})
+	if covering {
+		// drop what the new one covers; nothing holds on to the entries between two calls
+		kept := entries[:0]
+		for _, e := range entries {
+			if !subsumes(cube, e.cube) {
+				kept = append(kept, e)
+			}
+		}
+		clear(entries[len(kept):])
+		entries = kept
+	}
+	vf.reach[key] = append(entries, entry{cube: cube})
 	if !vf.queued[key] {
 		vf.queued[key] = true
 		heap.Push(&vf.queue, key)

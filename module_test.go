@@ -704,3 +704,20 @@ func TestCompositionDoesNotMutateItsOperands(t *testing.T) {
 		}
 	}
 }
+
+// Keys are printed as reflect prints types, except that the type arguments of a generic type are
+// qualified by a package name and not by a whole import path.
+func TestKeyNames(t *testing.T) {
+	for want, key := range map[string]Key{
+		"int":                              KeyOf[int](),
+		"*distage.Logger@main":             NamedKey[*Logger]("main"),
+		"[]distage.Repository":             KeyOf[[]Repository](),
+		"distage.Subcontext[*gore.Logger]": KeyOf[Subcontext[*Logger]](),
+		"distage.Pair[map[string]gore.Repository,func(*gore.Logger) error]@p": NamedKey[Pair[map[string]Repository, func(*Logger) error]]("p"),
+		"<nil>": {},
+	} {
+		if got := key.String(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

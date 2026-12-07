@@ -785,8 +785,8 @@ var mutants = []Mutant{
 	{
 		Name:  "verify: a partial activation that a new one covers is examined all the same",
 		File:  "internal/solver/verify.go",
-		Old:   "\t\tif !subsumes(cube, e.cube) {\n\t\t\tkept = append(kept, e)\n\t\t}",
-		New:   "\t\tkept = append(kept, e)",
+		Old:   "\t\tcovering = covering || subsumes(cube, e.cube)\n",
+		New:   "",
 		Tests: solverTests,
 	},
 	{
@@ -1141,6 +1141,15 @@ var mutants = []Mutant{
 		File:  "subcontext.go",
 		Old:   "\t\tif err := keyError(k); err != nil {\n\t\t\terrs = append(errs, fmt.Errorf(\"local dependency: %w\", err))",
 		New:   "\t\tif err := keyError(k); false && err != nil {\n\t\t\terrs = append(errs, fmt.Errorf(\"local dependency: %w\", err))",
+		Tests: rootTests,
+	},
+
+	// ---- names ----
+	{
+		Name:  "key: type arguments are printed with their import path",
+		File:  "key.go",
+		Old:   "\treturn importPath.ReplaceAllString(t.String(), \"\")\n",
+		New:   "\treturn importPath.ReplaceAllString(t.String(), \"$0\")\n",
 		Tests: rootTests,
 	},
 }

@@ -1,0 +1,13 @@
+verification failed: 1 failure, 0 unused bindings
+
+missing binding: main.Config
+    path: *main.Service -> main.Repository -> main.Config
+    needed by:
+        make main.Repository {repo:prod} := main.NewPostgres(main.Config) *main.Postgres (quickstart/main.go:45)
+    under: repo:prod
+    counterexample: repo:prod
+verification passed: every permitted activation gives a plan (5 pairs of a key and a partial activation examined)
+serving from memory
+connect to db.internal/shop
+serving from postgres at db.internal/shop
+disconnect from db.internal/shop
