@@ -721,3 +721,95 @@ func TestKeyNames(t *testing.T) {
 		}
 	}
 }
+
+// Annotations travel with a definition, are ignored by planning and are not shared between the
+// steps of the DSL or with the caller of Bindings.
+func TestAnnotations(t *testing.T) {
+	type mark struct{ id string }
+	base := Make[int]().Annotated(mark{"a"})
+	more := base.Annotated(mark{"b"})
+	bound := more.FromValue(1).Annotated("c").Aliased(NamedKey[int]("alias"))
+	m := ModuleOf(bound, Make[string]().FromValue("s"))
+
+	bs := m.Bindings()
+	if len(bs) != 3 || !reflect.DeepEqual(bs[0].Annotations, []any{mark{"a"}, mark{"b"}, "c"}) {
+		t.Fatalf("bindings:\n%s\nannotations of the first: %v", m, bs[0].Annotations)
+	}
+	if bs[1].Key != NamedKey[int]("alias") || bs[1].Annotations != nil || bs[2].Annotations != nil {
+		t.Fatalf("an alias or another binding carries annotations: %v, %v", bs[1].Annotations, bs[2].Annotations)
+	}
+	// every step is a value of its own
+	if got := ModuleOf(base).Bindings()[0].Annotations; !reflect.DeepEqual(got, []any{mark{"a"}}) {
+		t.Fatalf("a later step changed an earlier one: %v", got)
+	}
+	steps := []MakeDSL[int]{base}
+	for i := 0; i < 5; i++ { // appending in place would only show with spare capacity
+		steps = append(steps, steps[i].Annotated(i))
+	}
+	left, right := steps[5].Annotated("left"), steps[5].Annotated("right")
+	// a binding is sealed when its step is made, so a leak shows only in what is derived later
+	l, r := ModuleOf(left.FromValue(0)).Bindings()[0].Annotations, ModuleOf(right.FromValue(0)).Bindings()[0].Annotations
+	if len(l) != 7 || l[6] != "left" || r[6] != "right" {
+		t.Fatalf("annotations leaked between siblings: %v, %v", l, r)
+	}
+	// what Bindings returns is a copy
+	bs[0].Annotations[0] = nil
+	if got := m.Bindings()[0].Annotations[0]; got != (mark{"a"}) {
+		t.Fatalf("a caller changed the module: %v", got)
+	}
+	// planning does not look at them
+	loc := mustProduce(t, NewInjector(), m, Activate(), NamedKey[int]("alias"))
+	if v, _ := GetNamed[int](loc, "alias"); v != 1 {
+		t.Fatalf("alias = %d", v)
+	}
+	// an override replaces the definition, with its annotations
+	over := m.OverriddenBy(ModuleOf(Make[int]().FromValue(2).Annotated("new")))
+	for _, b := range over.Bindings() {
+		if b.Key == KeyOf[int]() && !reflect.DeepEqual(b.Annotations, []any{"new"}) {
+			t.Fatalf("annotations after the override: %v", b.Annotations)
+		}
+	}
+	// composition keeps them
+	if got := ModuleOf(ModuleOf(m), Make[bool]().FromValue(true)).Bindings()[0].Annotations; len(got) != 3 {
+		t.Fatalf("annotations after composition: %v", got)
+	}
+	var zero MakeDSL[int]
+	if got := ModuleOf(zero.Annotated("z")).Bindings()[0]; !reflect.DeepEqual(got.Annotations, []any{"z"}) || got.Err == nil {
+		t.Fatalf("the zero definition: %+v", got)
+	}
+}
+
+// Axes lists the axes a module is tagged with, erased to plain strings, including those of its
+// subcontexts.
+func TestModuleAxes(t *testing.T) {
+	type sceneKind string
+	scene := DefineAxis("scene", sceneKind("managed"), sceneKind("provided"))
+	inner := ModuleOf(Make[string]().Tagged(scene.Is("managed")).FromValue("in"))
+	m := ModuleOf(
+		Make[int]().Tagged(worldAxis.Is("mock")).FromValue(1),
+		MakeSubcontext[string](inner),
+		Make[int]().Tagged(repoAxis.Is("dummy"), worldAxis.Is("real")).FromValue(2),
+		Make[bool]().Tagged(DefineAxis[string]("", "x").Is("x")).FromValue(true), // faulty: reported by Validate, not listed
+	)
+	var got []string
+	for _, a := range m.Axes() {
+		got = append(got, a.Name()+"="+strings.Join(a.Choices(), "|"))
+	}
+	if want := []string{"world=real|mock", "scene=managed|provided", "repo=prod|dummy"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("axes = %v", got)
+	}
+	if axes := (Module{}).Axes(); len(axes) != 0 {
+		t.Fatalf("axes of the empty module: %v", axes)
+	}
+	// a choice made from the erased axis is the choice of the typed one
+	world := m.Axes()[0]
+	ok := ModuleOf(Make[int]().Tagged(worldAxis.Is("mock")).FromValue(1), Make[int]().Tagged(worldAxis.Is("real")).FromValue(2))
+	loc := mustProduce(t, NewInjector(), ok, Activate(world.Is("mock")), KeyOf[int]())
+	if v, _ := Get[int](loc); v != 1 {
+		t.Fatalf("v = %d", v)
+	}
+	// and a value that is not a choice is reported when it is used
+	if _, err := NewInjector().Plan(ok, Activate(world.Is("virtual")), KeyOf[int]()); err == nil || !strings.Contains(err.Error(), `"virtual" is not a choice of the axis "world"`) {
+		t.Fatalf("err = %v", err)
+	}
+}

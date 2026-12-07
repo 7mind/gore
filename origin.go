@@ -26,12 +26,23 @@ func (o Origin) String() string {
 	return fmt.Sprintf("%s:%d", file, o.Line)
 }
 
-// callerOrigin returns the position of the caller of the exported function that calls it.
+// wrapperPackage is the package of this module whose functions define bindings on behalf of their
+// callers: a role is declared with roles.MakeTask, and its origin is where that call is written.
+const wrapperPackage = "github.com/7mind/gore/roles."
+
+// callerOrigin returns the position of the caller of the exported function that calls it, looking
+// through the functions of wrapperPackage.
 func callerOrigin() Origin {
-	// 0 is callerOrigin, 1 the exported function, 2 its caller
-	_, file, line, ok := runtime.Caller(2)
-	if !ok {
-		return Origin{}
+	// 0 is runtime.Callers, 1 callerOrigin, 2 the exported function, 3 its caller
+	var pcs [8]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs[:])])
+	for {
+		f, more := frames.Next()
+		if f.File != "" && !strings.HasPrefix(f.Function, wrapperPackage) {
+			return Origin{File: f.File, Line: f.Line}
+		}
+		if !more {
+			return Origin{}
+		}
 	}
-	return Origin{File: file, Line: line}
 }

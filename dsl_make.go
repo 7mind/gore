@@ -68,6 +68,13 @@ func (m MakeDSL[T]) Tagged(choices ...Choice) MakeDSL[T] {
 	return sealMake[T](m.draft().withTags(choices))
 }
 
+// Annotated attaches values to the definition. Planning ignores them: they are read back from
+// [Binding.Annotations] by tools that inspect modules. Repeated calls add values. Aliases of the
+// binding do not carry them.
+func (m MakeDSL[T]) Annotated(values ...any) MakeDSL[T] {
+	return sealMake[T](m.draft().withAnnotations(values))
+}
+
 func (m MakeDSL[T]) bound(p *Provider, err error) BoundDSL[T] {
 	if err == nil {
 		err = checkAssignable(p, reflect.TypeFor[T]())
@@ -146,6 +153,11 @@ func (b BoundDSL[T]) Named(name string) BoundDSL[T] {
 // all the given choices. Repeated calls add to the condition.
 func (b BoundDSL[T]) Tagged(choices ...Choice) BoundDSL[T] {
 	return sealBound[T](b.draft().withTags(choices), b.aliases)
+}
+
+// Annotated attaches values to the definition; see [MakeDSL.Annotated].
+func (b BoundDSL[T]) Annotated(values ...any) BoundDSL[T] {
+	return sealBound[T](b.draft().withAnnotations(values), b.aliases)
 }
 
 // change applies a transformation to the provider of the binding.

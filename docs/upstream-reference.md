@@ -31,7 +31,22 @@ Paths are relative to the repository root.
 | Provisioning | `distage/distage-core/src/main/scala/izumi/distage/provisioning/PlanInterpreterNonSequentialRuntimeImpl.scala`, `.../provisioning/strategies/*.scala` |
 | Subcontexts | `distage/distage-core-api/src/main/scala/izumi/distage/Subcontext.scala`, `distage/distage-core/src/main/scala/izumi/distage/SubcontextImpl.scala` |
 
+| Command-line parser | `fundamentals/fundamentals-platform/src/main/scala/izumi/fundamentals/platform/cli/{CLIParser,CLIParserImpl,MultiModalArgsParserImpl,SubArgsParser,ParserFailureHandler}.scala`, `.../cli/model/{RoleAppArgs,MultiModalArgs}.scala`, `.../cli/model/schema/{ParserDef,ParserSchema,ParserSchemaFormatter}.scala` |
+| Roles and the launcher | `distage/distage-framework-api/src/main/scala/izumi/distage/roles/model/{AbstractRole,RoleDescriptor}.scala`, `.../roles/model/definition/{RoleModuleDef,RoleTag}.scala`, `.../roles/model/meta/{RoleBinding,RolesInfo}.scala`, `distage/distage-framework/src/main/scala/izumi/distage/roles/{RoleAppMain,RoleAppBootModule,RoleAppBootArgsModule}.scala`, `.../roles/launcher/{RoleProvider,RoleAppEntrypoint,AppShutdownStrategy,RoleAppActivationParser,ActivationParser,AppArgsInterceptor,CLILoggerOptions,AppFailureHandler}.scala`, `.../roles/bundled/{Help,RunAllTasks,RunAllRoles,BundledRolesModule}.scala`, `.../framework/services/{RoleAppPlanner,ModuleProvider,ActivationChoicesExtractor}.scala` |
+| Plan check of role applications | `distage/distage-framework/src/main/scala/izumi/distage/framework/{PlanCheck,PlanCheckConfig,CheckableApp}.scala` |
+
+The directory `fundamentals/fundamentals-platform/src/main/scala/izumi/fundamentals/platform/cli` of
+`v1.2.25` differs from `develop` at the revision above by four convenience methods and an import.
+The released artifact `io.7mind.izumi:fundamentals-platform_2.13:1.2.25` is the oracle of the
+command-line corpus (`internal/conformance/clicorpus`): 34,425 command lines and the help of six
+schemas.
+
 ## Tests transcribed or consulted
+
+`fundamentals/fundamentals-platform/src/test/scala/izumi/fundamentals/platform/cli/CliParserTest.scala`,
+`distage/distage-framework/.jvm/src/test/scala/izumi/distage/roles/test/RoleAppTest.scala` and the
+fixtures under `distage/distage-framework/src/test/scala/izumi/distage/roles/test/fixtures`.
+
 
 `distage/distage-core/src/test/scala/izumi/distage/injector/{AxisTest,PlanVerifierTest,SubcontextTest}.scala`
 and `distage/distage-core/src/test/scala/izumi/distage/fixtures/PlanVerifierCases.scala`. Every Go

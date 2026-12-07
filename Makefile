@@ -28,6 +28,7 @@ gen:
 mutants:
 	GO=$(GO) $(GO) run ./internal/tools/mutate
 
-# re-record the conformance corpus from the Scala implementation (scala-cli, network)
+# re-record the conformance corpora from the Scala implementation (scala-cli, network)
 record:
 	$(GO) run ./internal/conformance/cmd/record
+	$(GO) run ./internal/conformance/cmd/recordcli

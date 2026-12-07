@@ -52,6 +52,9 @@ type Binding struct {
 	Provider *Provider
 	// Origin is where the binding was defined.
 	Origin Origin
+	// Annotations are the values attached to the definition with Annotated. Planning ignores
+	// them; they are for tools that read modules, such as the role launcher.
+	Annotations []any
 	// Err is what is wrong with the definition, or nil.
 	Err error
 
@@ -90,6 +93,7 @@ func (b Binding) String() string {
 func (b *Binding) view() Binding {
 	v := *b
 	v.Tags = append([]Choice(nil), b.Tags...)
+	v.Annotations = append([]any(nil), b.Annotations...)
 	return v
 }
 
@@ -97,17 +101,23 @@ func (b *Binding) view() Binding {
 // the copy and seals it into a new Binding, so that a step never affects the value it started from
 // and every value of the DSL is a definition of its own.
 type draft struct {
-	key      Key
-	kind     BindingKind
-	tags     []Choice
-	origin   Origin
-	provider *Provider
+	key         Key
+	kind        BindingKind
+	tags        []Choice
+	annotations []any
+	origin      Origin
+	provider    *Provider
 	// implErr is what is wrong with the implementation; tags and key are checked when sealing
 	implErr error
 }
 
 func (d draft) withTags(tags []Choice) draft {
 	d.tags = append(append([]Choice(nil), d.tags...), tags...)
+	return d
+}
+
+func (d draft) withAnnotations(values []any) draft {
+	d.annotations = append(append([]any(nil), d.annotations...), values...)
 	return d
 }
 
@@ -132,6 +142,7 @@ func keyError(k Key) error {
 // seal builds the binding the draft describes.
 func (d draft) seal() *Binding {
 	b := &Binding{Key: d.key, Kind: d.kind, Tags: uniqueChoices(d.tags), Provider: d.provider, Origin: d.origin}
+	b.Annotations = append([]any(nil), d.annotations...)
 	b.Err = errors.Join(keyError(d.key), d.implErr, checkChoices(d.tags))
 	if b.Err != nil {
 		b.Provider = nil

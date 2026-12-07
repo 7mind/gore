@@ -94,6 +94,19 @@ func (m Module) Bindings() []Binding {
 	return out
 }
 
+// Axes returns the axes that the bindings of the module, and of the modules of its subcontexts, are
+// tagged with, in the order of their first occurrence. An axis whose declaration is faulty is left
+// out; [Module.Validate] reports it.
+func (m Module) Axes() []Axis[string] {
+	space := newAxisSpace()
+	m.definitionErrors(space)
+	out := make([]Axis[string], len(space.names))
+	for i, name := range space.names {
+		out[i] = Axis[string]{def: space.defs[name]}
+	}
+	return out
+}
+
 // String renders the module, one binding per line.
 func (m Module) String() string {
 	lines := make([]string, len(m.bs))

@@ -8,6 +8,9 @@ var solverTests = []string{"./internal/solver/", "./internal/conformance/corpus/
 // the tests of the public package
 var rootTests = []string{"./"}
 
+// the tests of the command-line parser, which replay the answers of the upstream parser
+var cliTests = []string{"./cli/"}
+
 var mutants = []Mutant{
 	// ---- the selection rule (docs/activation-semantics.md) ----
 	{
@@ -449,8 +452,8 @@ var mutants = []Mutant{
 	{
 		Name:  "dsl: the origin is the DSL function instead of its caller",
 		File:  "origin.go",
-		Old:   "\t_, file, line, ok := runtime.Caller(2)\n",
-		New:   "\t_, file, line, ok := runtime.Caller(1)\n",
+		Old:   "frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs[:])])",
+		New:   "frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])",
 		Tests: rootTests,
 	},
 	// ---- modules (module.go) ----
@@ -1151,5 +1154,244 @@ var mutants = []Mutant{
 		Old:   "\treturn importPath.ReplaceAllString(t.String(), \"\")\n",
 		New:   "\treturn importPath.ReplaceAllString(t.String(), \"$0\")\n",
 		Tests: rootTests,
+	},
+
+	// ---- annotations and axes of a module ----
+	{
+		Name:  "annotations: an alias carries the annotations of its binding",
+		File:  "dsl_make.go",
+		Old:   "\t\tref := draft{key: a.key, kind: MakeBinding, tags: d.tags, origin: a.origin}\n",
+		New:   "\t\tref := draft{key: a.key, kind: MakeBinding, tags: d.tags, origin: a.origin, annotations: d.annotations}\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "annotations: Bindings exposes the annotations of the module",
+		File:  "binding.go",
+		Old:   "\tv.Annotations = append([]any(nil), b.Annotations...)\n",
+		New:   "",
+		Tests: rootTests,
+	},
+	{
+		Name:  "annotations: a step of the DSL appends in place",
+		File:  "binding.go",
+		Old:   "\td.annotations = append(append([]any(nil), d.annotations...), values...)\n",
+		New:   "\td.annotations = append(d.annotations, values...)\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "annotations: Annotated after From adds nothing",
+		File:  "dsl_make.go",
+		Old:   "\treturn sealBound[T](b.draft().withAnnotations(values), b.aliases)\n",
+		New:   "\treturn sealBound[T](b.draft(), b.aliases)\n",
+		Tests: rootTests,
+	},
+	{
+		Name:  "axes: the axes of subcontexts are not listed",
+		File:  "module.go",
+		Old:   "\tspace := newAxisSpace()\n\tm.definitionErrors(space)\n\tout := make([]Axis[string], len(space.names))",
+		New:   "\tspace := newAxisSpace()\n\tfor _, b := range m.bs {\n\t\tspace.add(b.Tags)\n\t}\n\tout := make([]Axis[string], len(space.names))",
+		Tests: rootTests,
+	},
+
+	// ---- the command-line parser (package cli; the corpus of the upstream parser) ----
+	{
+		Name:  "cli: a lone colon starts a role",
+		File:  "cli/parser.go",
+		Old:   "\tif len(arg) > 1 && arg[0] == ':' {",
+		New:   "\tif len(arg) > 0 && arg[0] == ':' {",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a role name is not recognised after --",
+		File:  "cli/parser.go",
+		Old:   "\tfor _, arg := range args {\n\t\tswitch id, ok := roleID(arg); {\n\t\tcase ok:",
+		New:   "\tquoted := false\n\tfor _, arg := range args {\n\t\tquoted = quoted || arg == \"--\"\n\t\tswitch id, ok := roleID(arg); {\n\t\tcase ok && !quoted:",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: -- is a flag without a name",
+		File:  "cli/parser.go",
+		Old:   "\t\tif len(arg) == 2 {\n\t\t\treturn argSeparator, \"\", \"\"\n\t\t}\n",
+		New:   "",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a value splits at its last =",
+		File:  "cli/parser.go",
+		Old:   "if i := strings.IndexByte(name, '='); i >= 0 {",
+		New:   "if i := strings.LastIndexByte(name, '='); i >= 0 {",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a single dash splits at = too",
+		File:  "cli/parser.go",
+		Old:   "\tcase strings.HasPrefix(arg, \"-\"):\n\t\treturn argFlag, arg[1:], \"\"\n",
+		New:   "\tcase strings.HasPrefix(arg, \"-\"):\n\t\tif i := strings.IndexByte(arg, '='); i >= 0 {\n\t\t\treturn argValue, arg[1:i], arg[i+1:]\n\t\t}\n\t\treturn argFlag, arg[1:], \"\"\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: an argument after a flag stays a free argument",
+		File:  "cli/parser.go",
+		Old:   "\t\t\tif open != nil {\n\t\t\t\tout.Values = append(out.Values, RawValue{Name: open.Name, Value: value})\n\t\t\t\topen = nil\n\t\t\t} else {",
+		New:   "\t\t\tif open != nil && false {\n\t\t\t\tout.Values = append(out.Values, RawValue{Name: open.Name, Value: value})\n\t\t\t\topen = nil\n\t\t\t} else {",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a flag before a value is lost",
+		File:  "cli/parser.go",
+		Old:   "\t\tcase argValue:\n\t\t\tcloseFlag()\n",
+		New:   "\t\tcase argValue:\n\t\t\topen = nil\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a flag at the end is lost",
+		File:  "cli/parser.go",
+		Old:   "\t}\n\tcloseFlag()\n\treturn out\n}",
+		New:   "\t}\n\treturn out\n}",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: options are still parsed after --",
+		File:  "cli/parser.go",
+		Old:   "\t\tcase argSeparator:\n\t\t\tcloseFlag()\n\t\t\tdontParse = true\n",
+		New:   "\t\tcase argSeparator:\n\t\t\tcloseFlag()\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: a role named twice is accepted",
+		File:  "cli/parser.go",
+		Old:   "\t\tif n > 1 {\n\t\t\tbad = append(bad, id)",
+		New:   "\t\tif n > 2 {\n\t\t\tbad = append(bad, id)",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: duplicated roles are reported in the order of a map",
+		File:  "cli/parser.go",
+		Old:   "\t\tsort.Strings(bad)\n\t\treturn out,",
+		New:   "\t\t_ = sort.Strings\n\t\treturn out,",
+		Tests: cliTests,
+	},
+	{
+		Name:  "cli: the arguments of a role include those of the next",
+		File:  "cli/parser.go",
+		Old:   "\t\t\tmodalities = append(modalities, modality{id: id})\n",
+		New:   "\t\t\tmodalities = append(modalities, modality{id: id})\n\t\t\tif len(modalities) > 1 {\n\t\t\t\tprev := &modalities[len(modalities)-2]\n\t\t\t\tprev.args = append(prev.args, arg)\n\t\t\t}\n",
+		Tests: cliTests,
+	},
+
+	// ---- the help (package cli; the texts of the upstream formatter) ----
+	{
+		Name:  "help: the long name of a flag has two dashes",
+		File:  "cli/format.go",
+		Old:   "\t} else if a.TakesValue {\n\t\tprefix = \"--\"\n\t}",
+		New:   "\t} else {\n\t\tprefix = \"--\"\n\t}",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: empty lines are not indented",
+		File:  "cli/format.go",
+		Old:   "\tfor i, line := range lines {\n\t\tlines[i] = pad + line\n\t}",
+		New:   "\tfor i, line := range lines {\n\t\tif line != \"\" {\n\t\t\tlines[i] = pad + line\n\t\t}\n\t}",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: documentation is not trimmed",
+		File:  "cli/format.go",
+		Old:   "\t\tparts = append(parts, shift(trim(doc), docShift))",
+		New:   "\t\tparts = append(parts, shift(doc, docShift))",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: only spaces are trimmed",
+		File:  "cli/format.go",
+		Old:   "\treturn strings.TrimFunc(s, func(r rune) bool { return r <= ' ' })",
+		New:   "\treturn strings.Trim(s, \" \")",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: a role that takes free arguments does not say so",
+		File:  "cli/format.go",
+		Old:   "\tif rb.FreeArgsAllowed {\n\t\tsb.WriteString(paint(\" <args>\", colors, ansiMagenta))\n\t}\n",
+		New:   "",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: the long name comes before the short one",
+		File:  "cli/format.go",
+		Old:   "\t\tusage = formatInfo(true, a, colors) + \", \" + usage",
+		New:   "\t\tusage = usage + \", \" + formatInfo(true, a, colors)",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: the short form of a value uses =",
+		File:  "cli/format.go",
+		Old:   "\tcase short:\n\t\treturn base + \" \" + a.ValueDoc",
+		New:   "\tcase short:\n\t\treturn base + \"=\" + a.ValueDoc",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: roles are separated by an empty line more",
+		File:  "cli/format.go",
+		Old:   "\tsb.WriteString(strings.Join(roles, \"\\n\"))",
+		New:   "\tsb.WriteString(strings.Join(roles, \"\\n\\n\"))",
+		Tests: cliTests,
+	},
+	{
+		Name:  "help: colors are written when they are off",
+		File:  "cli/format.go",
+		Old:   "\tif !colors {\n\t\treturn s\n\t}",
+		New:   "\tif !colors && s == \"\" {\n\t\treturn s\n\t}",
+		Tests: cliTests,
+	},
+
+	// ---- declared options (package cli) ----
+	{
+		Name:  "options: an option without a short name matches the empty name",
+		File:  "cli/schema.go",
+		Old:   "\treturn name == a.Long || (a.Short != \"\" && name == a.Short)",
+		New:   "\treturn name == a.Long || name == a.Short",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: a name declared twice is accepted",
+		File:  "cli/schema.go",
+		Old:   "\t\t\tif name != \"\" && other.Matches(name) {",
+		New:   "\t\t\tif name != \"\" && other.Matches(name) && false {",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: an unknown flag is accepted",
+		File:  "cli/check.go",
+		Old:   "\t\tcase !ok:\n\t\t\tproblems = append(problems, fmt.Sprintf(\"unknown option %q\", f.Name))\n",
+		New:   "\t\tcase !ok:\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: an unknown value is accepted",
+		File:  "cli/check.go",
+		Old:   "\t\tcase !ok:\n\t\t\tproblems = append(problems, fmt.Sprintf(\"unknown option %q\", v.Name))\n",
+		New:   "\t\tcase !ok:\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: an option that needs a value may come without",
+		File:  "cli/check.go",
+		Old:   "\t\tcase def.TakesValue:\n",
+		New:   "\t\tcase def.TakesValue && false:\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: a flag may be given a value",
+		File:  "cli/check.go",
+		Old:   "\t\tcase !def.TakesValue:\n",
+		New:   "\t\tcase !def.TakesValue && false:\n",
+		Tests: cliTests,
+	},
+	{
+		Name:  "options: free arguments are accepted everywhere",
+		File:  "cli/check.go",
+		Old:   "\tif len(args.FreeArgs) > 0 && !freeArgsAllowed {",
+		New:   "\tif len(args.FreeArgs) > 0 && !freeArgsAllowed && false {",
+		Tests: cliTests,
 	},
 }
