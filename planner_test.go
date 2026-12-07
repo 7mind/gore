@@ -619,3 +619,21 @@ func TestPlansAreDeterministicAndDoNotShareState(t *testing.T) {
 		t.Fatal("a caller changed the plan or the module through what they return")
 	}
 }
+
+// The roots are a set.
+func TestRootsAreASet(t *testing.T) {
+	m := ModuleOf(bind(t, "a", "b"), bind(t, "b"), bind(t, "c"))
+	plan := mustPlan(t, m, Activate(), str("c"), str("a"), str("c"), str("a"), str("b"))
+	if got := plan.Roots(); !reflect.DeepEqual(got, keys(str("c"), str("a"), str("b"))) {
+		t.Fatalf("roots = %v", got)
+	}
+	if !strings.HasPrefix(plan.String(), "plan for string@c, string@a, string@b under") || len(plan.Steps()) != 3 {
+		t.Fatalf("plan:\n%s", plan)
+	}
+	// and in what a failure reports
+	_, err := NewInjector().Plan(m, Activate(), str("x"), str("x"))
+	var pe *PlanningError
+	if !errors.As(err, &pe) || len(pe.Roots) != 1 || len(pe.Issues) != 1 {
+		t.Fatalf("err = %v", err)
+	}
+}

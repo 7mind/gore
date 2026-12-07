@@ -31,18 +31,27 @@ func (o Origin) String() string {
 const wrapperPackage = "github.com/7mind/gore/roles."
 
 // callerOrigin returns the position of the caller of the exported function that calls it, looking
-// through the functions of wrapperPackage.
+// through the functions of wrapperPackage. A definition that wrapperPackage makes for itself, in a
+// package-level variable, has no caller outside it: its origin is the outermost frame of that
+// package.
 func callerOrigin() Origin {
 	// 0 is runtime.Callers, 1 callerOrigin, 2 the exported function, 3 its caller
-	var pcs [8]uintptr
+	var pcs [12]uintptr
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs[:])])
+	var wrapper Origin
 	for {
 		f, more := frames.Next()
-		if f.File != "" && !strings.HasPrefix(f.Function, wrapperPackage) {
+		switch {
+		case f.File == "":
+		case strings.HasPrefix(f.Function, wrapperPackage):
+			wrapper = Origin{File: f.File, Line: f.Line}
+		case strings.HasPrefix(f.Function, "runtime.") && wrapper != (Origin{}):
+			return wrapper
+		default:
 			return Origin{File: f.File, Line: f.Line}
 		}
 		if !more {
-			return Origin{}
+			return wrapper
 		}
 	}
 }

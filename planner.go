@@ -424,6 +424,19 @@ func (inj *Injector) outside() func(Key) bool {
 	return nil
 }
 
+// uniqueKeys returns the keys without repetitions, in the order of their first occurrence.
+func uniqueKeys(keys []Key) []Key {
+	seen := make(map[Key]bool, len(keys))
+	out := make([]Key, 0, len(keys))
+	for _, k := range keys {
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // Plan decides which bindings of the module construct the roots under the activation, and in which
 // order. It runs no constructor: a plan is computed from the declared dependencies alone.
 //
@@ -433,6 +446,8 @@ func (inj *Injector) outside() func(Key) bool {
 //
 // The activation may leave axes open. Planning then succeeds as long as no decision depends on an
 // open axis; see docs/activation-semantics.md.
+//
+// The roots are a set: a key that is given several times is one root.
 //
 // The error is a joined list of [DefinitionError], an [ActivationError], or a [PlanningError]
 // that lists every defect found, each with the path from a root to the key at fault.
@@ -451,6 +466,7 @@ func (inj *Injector) Plan(m Module, activation Activation, roots ...Key) (*Plan,
 			return nil, fmt.Errorf("root %d: %w", i, err)
 		}
 	}
+	roots = uniqueKeys(roots)
 	cm, err := compile(m, roots, space, inj.outside())
 	if err != nil {
 		return nil, err
