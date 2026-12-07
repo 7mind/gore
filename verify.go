@@ -244,9 +244,19 @@ func (inj *Injector) Verify(m Module, options ...VerifyOption) *Report {
 			Regions:        f.Regions,
 		})
 	}
+	// One module can serve several subcontexts, and then a binding is in the problem several
+	// times: it is unused if it is selected in none of them.
+	used := map[*Binding]bool{}
+	for b, yes := range verdict.Used {
+		if yes {
+			used[cm.bindings[b]] = true
+		}
+	}
+	listed := map[*Binding]bool{}
 	for _, b := range verdict.Unused {
-		if !named[b] {
-			report.Unused = append(report.Unused, cm.bindings[b].view())
+		if binding := cm.bindings[b]; !named[b] && !used[binding] && !listed[binding] {
+			listed[binding] = true
+			report.Unused = append(report.Unused, binding.view())
 		}
 	}
 	return report

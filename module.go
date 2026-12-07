@@ -103,9 +103,10 @@ func (m Module) String() string {
 	return strings.Join(lines, "\n")
 }
 
-// Validate reports the definition errors of the module: faulty bindings, keys that are bound both
-// as a set and as a single component, modifications of sets, and axes that are declared
-// inconsistently. The result is nil or an error that joins one [DefinitionError] per mistake.
+// Validate reports the definition errors of the module and of the modules of its subcontexts:
+// faulty bindings, keys that are bound both as a set and as a single component, modifications of
+// sets, and axes that are declared inconsistently. The result is nil or an error that joins one
+// [DefinitionError] per mistake.
 //
 // Validate does not look at activations or roots. That a binding is missing, ambiguous or part of
 // a cycle is found by planning and by verification.
@@ -126,6 +127,9 @@ func (m Module) definitionErrors(space *axisSpace) []error {
 		space.add(b.Tags)
 		for _, e := range flatten(b.Err) {
 			errs = append(errs, &DefinitionError{Key: b.Key, Origin: b.Origin, Err: e})
+		}
+		if b.sub != nil {
+			errs = append(errs, b.sub.module.definitionErrors(space)...)
 		}
 		if b.Key.Type == nil {
 			continue

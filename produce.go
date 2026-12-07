@@ -46,7 +46,7 @@ func execute(ctx context.Context, plan *Plan, parent *Locator, preset map[Key]an
 	if parent != nil && parent.closed.Load() {
 		return nil, fmt.Errorf("distage: Produce: the parent locator: %w", ErrClosed)
 	}
-	loc := &Locator{parent: parent, plan: plan, instances: make(map[Key]any, len(plan.steps)+len(preset))}
+	loc := &Locator{parent: parent, plan: plan, timeout: timeout, instances: make(map[Key]any, len(plan.steps)+len(preset))}
 	for k, v := range preset {
 		loc.instances[k] = v
 	}
@@ -87,7 +87,7 @@ func execute(ctx context.Context, plan *Plan, parent *Locator, preset map[Key]an
 // run executes one step.
 func (l *Locator) run(ctx context.Context, s *step) error {
 	switch s.kind {
-	case ImportStep:
+	case ImportStep, LocalStep:
 		return nil
 	case SetStep:
 		elem := s.key.Type.Elem()
@@ -105,10 +105,17 @@ func (l *Locator) run(ctx context.Context, s *step) error {
 		}
 		l.instances[s.key] = slice.Interface()
 	default:
-		v, err := l.call(ctx, s.key, s.binding, l.find)
-		if err != nil {
-			return err
+		var v any
+		if s.sub != nil {
+			// a subcontext of this locator: its runs are children of it
+			v = s.binding.sub.newValue(&subcontextCore{def: s.binding.sub, key: s.key, plan: s.sub, parent: l, timeout: l.timeout})
+		} else {
+			var err error
+			if v, err = l.call(ctx, s.key, s.binding, l.find); err != nil {
+				return err
+			}
 		}
+		var err error
 		for _, m := range s.modifications {
 			soFar := v
 			// a modification receives the component as it is so far under the key of the step

@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // ErrClosed is returned when a component is asked from a locator that was closed.
@@ -35,8 +36,10 @@ type Locator struct {
 	keys []Key
 	// releases is in the order of acquisition
 	releases []acquired
-	closed   atomic.Bool
-	closing  sync.Mutex
+	// timeout bounds the cleanup of what the subcontexts of the locator run
+	timeout time.Duration
+	closed  atomic.Bool
+	closing sync.Mutex
 }
 
 // find looks a component up here and then in the parents, whether or not they are closed.

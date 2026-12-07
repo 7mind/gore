@@ -10,37 +10,67 @@ import (
 	"github.com/7mind/gore/internal/solver"
 )
 
+// scopedKey is a key in a scope: scope 0 is the module itself, every binding of a subcontext
+// opens a scope for the module of that subcontext.
+type scopedKey struct {
+	scope int32
+	key   Key
+}
+
+type scope struct {
+	// parent is the scope in which the subcontext is bound; None for the module itself
+	parent int32
+	// own is the key of the subcontext, which is available inside it
+	own Key
+	// locals are the keys that the caller of Run supplies
+	locals map[Key]bool
+	// roots are what a run of the subcontext needs in the end
+	roots []Key
+	// keys lists the keys of the scope
+	keys []int32
+}
+
 // compiledModule is a module translated into a problem of internal/solver, with what is needed to
 // translate the answer back.
 type compiledModule struct {
-	keys     []Key
-	keyIndex map[Key]int32
+	keys     []scopedKey
+	keyIndex map[scopedKey]int32
+	scopes   []scope
 	// axes and their choices, by the first declaration of every axis name
 	axes        []*axisDef
 	axisIndex   map[string]int32
 	choiceIndex []map[string]int32
-	// bindings maps a binding of the problem to the binding of the module and its position there
+	// bindings maps a binding of the problem to the binding of a module and its position there;
+	// opens is the scope that the binding of a subcontext opens, or None
 	bindings []*Binding
 	position []int
-	// first is the position of the first binding of a key in the module
+	opens    []int32
+	// first is the position of the first binding of a key in its module
 	first []int
 	c     *solver.Compiled
 }
 
-func (cm *compiledModule) key(k Key) int32 {
-	if i, ok := cm.keyIndex[k]; ok {
+func (cm *compiledModule) key(sc int32, k Key) int32 {
+	sk := scopedKey{scope: sc, key: k}
+	if i, ok := cm.keyIndex[sk]; ok {
 		return i
 	}
 	i := int32(len(cm.keys))
-	cm.keyIndex[k] = i
-	cm.keys = append(cm.keys, k)
+	cm.keyIndex[sk] = i
+	cm.keys = append(cm.keys, sk)
+	cm.scopes[sc].keys = append(cm.scopes[sc].keys, i)
 	return i
 }
 
 // compile translates a module without definition errors. provided tells which keys are available
 // from outside.
+//
+// The module of a subcontext becomes a scope of its own inside the same problem. A key of such a
+// scope that nothing binds there falls back to the same key of the enclosing scope; the local
+// dependencies and the subcontext itself are available without a binding. That is all it takes
+// for planning and verification to cover subcontexts.
 func compile(m Module, roots []Key, space *axisSpace, provided func(Key) bool) (*compiledModule, error) {
-	cm := &compiledModule{keyIndex: map[Key]int32{}, axisIndex: map[string]int32{}}
+	cm := &compiledModule{keyIndex: map[scopedKey]int32{}, axisIndex: map[string]int32{}}
 	p := &solver.Problem{}
 	for _, name := range space.names {
 		cm.axisIndex[name] = int32(len(p.Axes))
@@ -55,55 +85,87 @@ func compile(m Module, roots []Key, space *axisSpace, provided func(Key) bool) (
 
 	isSet := map[int32]bool{}
 	first := map[int32]int{}
-	for pos, b := range m.bs {
-		k := cm.key(b.Key)
-		if _, ok := first[k]; !ok {
-			first[k] = pos
-		}
-		sb := solver.Binding{Key: k}
-		switch b.Kind {
-		case SetBinding:
-			isSet[k] = true
-			continue
-		case ElementBinding:
-			isSet[k] = true
-			sb.Kind = solver.Element
-		case ModifyBinding:
-			sb.Kind = solver.Mutate
-		default:
-			sb.Kind = solver.Define
-		}
-		sb.Tags = cm.points(b.Tags)
-		for _, d := range b.Provider.Dependencies() {
-			// a modification receives the component it modifies; that is not a dependency
-			if b.Kind == ModifyBinding && d == b.Key {
-				continue
+	var add func(sc int32, m Module)
+	add = func(sc int32, m Module) {
+		for pos, b := range m.bs {
+			k := cm.key(sc, b.Key)
+			if _, ok := first[k]; !ok {
+				first[k] = pos
 			}
-			sb.Deps = append(sb.Deps, cm.key(d))
+			sb := solver.Binding{Key: k}
+			switch b.Kind {
+			case SetBinding:
+				isSet[k] = true
+				continue
+			case ElementBinding:
+				isSet[k] = true
+				sb.Kind = solver.Element
+			case ModifyBinding:
+				sb.Kind = solver.Mutate
+			default:
+				sb.Kind = solver.Define
+			}
+			sb.Tags = cm.points(b.Tags)
+			opens := solver.None
+			if b.sub != nil {
+				// the subcontext needs what its runs need
+				opens = int32(len(cm.scopes))
+				locals := make(map[Key]bool, len(b.sub.locals))
+				for _, l := range b.sub.locals {
+					locals[l] = true
+				}
+				cm.scopes = append(cm.scopes, scope{parent: sc, own: b.Key, locals: locals, roots: b.sub.roots()})
+				for _, r := range b.sub.roots() {
+					sb.Deps = append(sb.Deps, cm.key(opens, r))
+				}
+			} else {
+				for _, d := range b.Provider.Dependencies() {
+					// a modification receives the component it modifies; that is not a dependency
+					if b.Kind == ModifyBinding && d == b.Key {
+						continue
+					}
+					sb.Deps = append(sb.Deps, cm.key(sc, d))
+				}
+			}
+			p.Bindings = append(p.Bindings, sb)
+			cm.bindings = append(cm.bindings, b)
+			cm.position = append(cm.position, pos)
+			cm.opens = append(cm.opens, opens)
+			if b.sub != nil {
+				add(opens, b.sub.module)
+			}
 		}
-		p.Bindings = append(p.Bindings, sb)
-		cm.bindings = append(cm.bindings, b)
-		cm.position = append(cm.position, pos)
 	}
+	cm.scopes = []scope{{parent: solver.None}}
+	add(0, m)
 	for _, r := range roots {
-		p.Roots = append(p.Roots, cm.key(r))
+		p.Roots = append(p.Roots, cm.key(0, r))
 	}
 
-	p.Keys = len(cm.keys)
-	p.IsSet = make([]bool, p.Keys)
-	p.Provided = make([]bool, p.Keys)
-	p.Fallback = make([]int32, p.Keys)
-	cm.first = make([]int, p.Keys)
-	for i := range cm.keys {
-		k := int32(i)
-		p.IsSet[i] = isSet[k]
-		p.Provided[i] = provided != nil && provided(cm.keys[i])
-		p.Fallback[i] = solver.None
-		cm.first[i] = math.MaxInt
-		if pos, ok := first[k]; ok {
-			cm.first[i] = pos
+	// a fallback may add a key to the enclosing scope, so the keys grow while they are visited
+	for i := 0; i < len(cm.keys); i++ {
+		sk := cm.keys[i]
+		sc := cm.scopes[sk.scope]
+		available, fallback := false, solver.None
+		switch {
+		case sk.scope == 0:
+			available = provided != nil && provided(sk.key)
+		case sc.locals[sk.key] || sk.key == sc.own:
+			available = true
+		default:
+			fallback = cm.key(sc.parent, sk.key)
 		}
+		k := int32(i)
+		p.IsSet = append(p.IsSet, isSet[k])
+		p.Provided = append(p.Provided, available)
+		p.Fallback = append(p.Fallback, fallback)
+		at := math.MaxInt
+		if pos, ok := first[k]; ok {
+			at = pos
+		}
+		cm.first = append(cm.first, at)
 	}
+	p.Keys = len(cm.keys)
 	c, err := solver.Compile(p)
 	if err != nil {
 		// the module passed validation, so this is a defect of the translation above
@@ -150,7 +212,19 @@ func (cm *compiledModule) activationOf(a solver.Activation) Activation {
 func (cm *compiledModule) keysOf(idx []int32) []Key {
 	out := make([]Key, len(idx))
 	for i, k := range idx {
-		out[i] = cm.keys[k]
+		out[i] = cm.keys[k].key
+	}
+	return out
+}
+
+// pathOf translates a path through the scopes. Where a key of a subcontext falls back to the same
+// key of the enclosing module, the key is named once.
+func (cm *compiledModule) pathOf(idx []int32) []Key {
+	out := make([]Key, 0, len(idx))
+	for _, k := range idx {
+		if key := cm.keys[k].key; len(out) == 0 || out[len(out)-1] != key {
+			out = append(out, key)
+		}
 	}
 	return out
 }
@@ -177,7 +251,7 @@ func selected(sol *solver.Solution, key int32) []int32 {
 // issue translates one failure of a solution.
 func (cm *compiledModule) issue(sol *solver.Solution, is solver.Issue) Issue {
 	p := cm.c.Problem()
-	issue := Issue{Key: cm.keys[is.Key], Path: cm.keysOf(sol.Path(is.Key)), Bindings: cm.views(is.Bindings)}
+	issue := Issue{Key: cm.keys[is.Key].key, Path: cm.pathOf(sol.Path(is.Key)), Bindings: cm.views(is.Bindings)}
 	// the bindings of a key that ask for another key
 	asking := func(key, dep int32) {
 		for _, b := range selected(sol, key) {
@@ -192,8 +266,13 @@ func (cm *compiledModule) issue(sol *solver.Solution, is solver.Issue) Issue {
 	switch is.Kind {
 	case solver.Missing:
 		issue.Kind = MissingBinding
-		if parent := sol.Parent[is.Key]; parent != solver.None {
-			asking(parent, is.Key)
+		// who asks for it: past the keys of subcontexts that only pass the question on
+		child, parent := is.Key, sol.Parent[is.Key]
+		for parent != solver.None && sol.Status[parent] == solver.Delegated {
+			child, parent = parent, sol.Parent[parent]
+		}
+		if parent != solver.None {
+			asking(parent, child)
 		}
 	case solver.Conflict:
 		issue.Kind = ConflictingBindings
@@ -204,7 +283,7 @@ func (cm *compiledModule) issue(sol *solver.Solution, is solver.Issue) Issue {
 		issue.Kind = ModificationWithoutBinding
 	case solver.Cycle:
 		issue.Kind = DependencyCycle
-		issue.Cycle = cm.keysOf(is.Cycle)
+		issue.Cycle = cm.pathOf(is.Cycle)
 		for i, k := range is.Cycle {
 			asking(k, is.Cycle[(i+1)%len(is.Cycle)])
 		}
@@ -245,18 +324,17 @@ func (r *ready) Pop() any {
 	return k
 }
 
-// order lists the reached keys of a successful solution so that every key comes after its
-// dependencies. Among the keys that could come next, the one that the module defines first is
-// taken; what comes from outside precedes everything.
-func (cm *compiledModule) order(sol *solver.Solution, deps func(key int32) []int32) []int32 {
+// order lists the reached keys among the given ones of a successful solution so that every key
+// comes after its dependencies. Among the keys that could come next, the one that the module
+// defines first is taken; what comes from outside precedes everything.
+func (cm *compiledModule) order(keys []int32, sol *solver.Solution, deps func(key int32) []int32) []int32 {
 	n := len(cm.keys)
 	waiting := make([]int, n)        // dependencies not yet listed
 	dependents := make([][]int32, n) // reverse edges
 	priority := make([]int, n)
 	queue := &ready{priority: priority}
 	reached := 0
-	for i := 0; i < n; i++ {
-		k := int32(i)
+	for _, k := range keys {
 		if sol.Status[k] == solver.Unreached {
 			continue
 		}
@@ -389,25 +467,46 @@ func (inj *Injector) Plan(m Module, activation Activation, roots ...Key) (*Plan,
 
 // plan builds the plan of a successful solution.
 func (cm *compiledModule) plan(activation Activation, roots []Key, sol *solver.Solution) *Plan {
+	return cm.scopePlan(0, activation, roots, sol)
+}
+
+// scopePlan builds the plan of one scope: of the module itself, or of the runs of a subcontext.
+func (cm *compiledModule) scopePlan(sc int32, activation Activation, roots []Key, sol *solver.Solution) *Plan {
 	p := cm.c.Problem()
+	// the dependencies of a key of the scope, as far as they are keys of the scope
 	deps := func(key int32) []int32 {
 		seen := map[int32]bool{}
 		var out []int32
+		add := func(d int32) {
+			if cm.keys[d].scope == sc && !seen[d] {
+				seen[d] = true
+				out = append(out, d)
+			}
+		}
 		for _, b := range selected(sol, key) {
-			for _, d := range p.Bindings[b].Deps {
-				if !seen[d] {
-					seen[d] = true
-					out = append(out, d)
+			if nested := cm.opens[b]; nested != solver.None {
+				// a subcontext needs, in this scope, what its runs take from it
+				for _, k := range cm.scopes[nested].keys {
+					if sol.Status[k] == solver.Delegated {
+						add(p.Fallback[k])
+					}
 				}
+				continue
+			}
+			for _, d := range p.Bindings[b].Deps {
+				add(d)
 			}
 		}
 		return out
 	}
 	plan := &Plan{activation: activation, roots: append([]Key(nil), roots...), index: map[Key]int{}}
-	for _, k := range cm.order(sol, deps) {
-		s := &step{key: cm.keys[k], deps: cm.keysOf(deps(k))}
+	for _, k := range cm.order(cm.scopes[sc].keys, sol, deps) {
+		key := cm.keys[k].key
+		s := &step{key: key, deps: cm.keysOf(deps(k))}
 		switch {
-		case sol.Status[k] == solver.Imported:
+		case sol.Status[k] == solver.Imported && cm.scopes[sc].locals[key]:
+			s.kind = LocalStep
+		case sol.Status[k] == solver.Imported, sol.Status[k] == solver.Delegated:
 			s.kind = ImportStep
 		case p.IsSet[k]:
 			s.kind = SetStep
@@ -416,9 +515,13 @@ func (cm *compiledModule) plan(activation Activation, roots []Key, sol *solver.S
 			}
 		default:
 			s.kind = MakeStep
-			s.binding = cm.bindings[sol.Def[k]]
+			def := sol.Def[k]
+			s.binding = cm.bindings[def]
 			for _, mu := range sol.Mutators[k] {
 				s.modifications = append(s.modifications, cm.bindings[mu])
+			}
+			if nested := cm.opens[def]; nested != solver.None {
+				s.sub = cm.scopePlan(nested, activation, cm.scopes[nested].roots, sol)
 			}
 		}
 		plan.index[s.key] = len(plan.steps)

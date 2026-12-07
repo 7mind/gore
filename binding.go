@@ -54,6 +54,18 @@ type Binding struct {
 	Origin Origin
 	// Err is what is wrong with the definition, or nil.
 	Err error
+
+	// sub is set for the binding of a subcontext
+	sub *subcontextDef
+}
+
+// Subcontext returns the module and the local dependencies of the binding of a [Subcontext]; ok is
+// false for every other binding.
+func (b Binding) Subcontext() (module Module, locals []Key, ok bool) {
+	if b.sub == nil {
+		return Module{}, nil, false
+	}
+	return b.sub.module, append([]Key(nil), b.sub.locals...), true
 }
 
 // String renders the binding on one line.

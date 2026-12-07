@@ -82,6 +82,29 @@ A reached key without a selectable definition is resolved in this order:
    is an import;
 3. else planning fails with a missing binding, and the error carries the path from a root.
 
+## Subcontexts
+
+The binding of a subcontext carries a module of its own. That module is planned with the module
+around it, under the same activation, as a **scope**: a second set of keys with the same rules.
+
+- The binding of the subcontext depends on what a run needs in the end: the dependencies of its
+  extractor, or the key of its result.
+- A key of the scope is resolved among the bindings of the module of the subcontext.
+- A key of the scope without a binding there **falls back** to the same key of the enclosing scope.
+  Whatever is reached that way is a dependency of the subcontext in the enclosing module: it is
+  constructed once, before the subcontext, and shared by all runs.
+- Two kinds of key do not fall back. A **local dependency** is supplied by the caller of every run
+  and is never looked for outside. The **key of the subcontext itself** is available inside, so a
+  component of a run can start further runs; otherwise the subcontext would depend on itself.
+
+Scopes nest. Verification needs nothing more: a fallback is an edge like any other, so failures
+inside a subcontext, unused bindings there and cycles through it are found by the same pass. A
+module that serves several subcontexts is a scope in each of them; a binding of it is unused only
+if none of them selects it.
+
+The six tests of upstream's `SubcontextTest` that do not concern effect types are transcribed in
+`subcontext_test.go`. The recorded corpus does not cover subcontexts.
+
 ## Partial activations
 
 Planning under a partial activation is legitimate, and two facts about it hold. They are checked by

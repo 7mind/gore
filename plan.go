@@ -13,8 +13,11 @@ const (
 	MakeStep StepKind = iota
 	// SetStep runs the providers of the elements and collects their results into a slice.
 	SetStep
-	// ImportStep takes the component from outside the plan: from the parent locator.
+	// ImportStep takes the component from outside the plan: from the parent locator, or, in the
+	// plan of a subcontext, from the locator that holds the subcontext.
 	ImportStep
+	// LocalStep stands for a local dependency of a subcontext: the caller of Run supplies it.
+	LocalStep
 )
 
 func (k StepKind) String() string {
@@ -25,6 +28,8 @@ func (k StepKind) String() string {
 		return "set"
 	case ImportStep:
 		return "import"
+	case LocalStep:
+		return "local"
 	}
 	return fmt.Sprintf("StepKind(%d)", uint8(k))
 }
@@ -36,6 +41,8 @@ type step struct {
 	modifications []*Binding // MakeStep, in the order they are applied
 	elements      []*Binding // SetStep, in the order of the slice
 	deps          []Key
+	// sub is the plan of a run of the subcontext that the step makes
+	sub *Plan
 }
 
 // Step is one operation of a [Plan]: it makes the component of one key.
@@ -48,8 +55,13 @@ type Step struct {
 	Modifications []Binding
 	// Elements make the elements of the set, in the order of the slice; SetStep only.
 	Elements []Binding
-	// Dependencies are the keys the step needs. Their steps come earlier in the plan.
+	// Dependencies are the keys the step needs. Their steps come earlier in the plan. For the step
+	// of a subcontext they are what its runs take from this plan.
 	Dependencies []Key
+	// Subplan is the plan of one run of the subcontext that the step makes; nil for other steps.
+	// Its roots are what a run needs in the end; its ImportStep steps are taken from this plan and
+	// its LocalStep steps from the caller of Run.
+	Subplan *Plan
 }
 
 func viewsOf(bs []*Binding) []Binding {
@@ -64,7 +76,7 @@ func viewsOf(bs []*Binding) []Binding {
 }
 
 func (s *step) view() Step {
-	v := Step{Key: s.key, Kind: s.kind, Modifications: viewsOf(s.modifications), Elements: viewsOf(s.elements), Dependencies: append([]Key(nil), s.deps...)}
+	v := Step{Key: s.key, Kind: s.kind, Modifications: viewsOf(s.modifications), Elements: viewsOf(s.elements), Dependencies: append([]Key(nil), s.deps...), Subplan: s.sub}
 	if s.binding != nil {
 		v.Binding = s.binding.view()
 	}
@@ -120,27 +132,36 @@ func (p *Plan) Imports() []Key {
 	return out
 }
 
-// String renders the plan, one step per line, with modifications and elements indented.
+// String renders the plan, one step per line, with modifications, elements and the plans of
+// subcontexts indented.
 func (p *Plan) String() string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "plan for %s under the activation %s", keysString(p.roots, ", "), p.activation)
+	p.render(&s, "\n  ")
+	return s.String()
+}
+
+func (p *Plan) render(s *strings.Builder, nl string) {
 	for _, st := range p.steps {
 		switch st.kind {
-		case ImportStep:
-			fmt.Fprintf(&s, "\n  import %s", st.key)
+		case ImportStep, LocalStep:
+			fmt.Fprintf(s, "%s%s %s", nl, st.kind, st.key)
 		case SetStep:
-			fmt.Fprintf(&s, "\n  set %s", st.key)
+			fmt.Fprintf(s, "%sset %s", nl, st.key)
 			for _, e := range st.elements {
-				fmt.Fprintf(&s, "\n    + %s", bindingBody(e))
+				fmt.Fprintf(s, "%s  + %s", nl, bindingBody(e))
 			}
 		default:
-			fmt.Fprintf(&s, "\n  make %s := %s", st.key, bindingBody(st.binding))
+			fmt.Fprintf(s, "%smake %s := %s", nl, st.key, bindingBody(st.binding))
+			if st.sub != nil {
+				fmt.Fprintf(s, "%s  each run, for %s:", nl, keysString(st.sub.roots, ", "))
+				st.sub.render(s, nl+"    ")
+			}
 			for _, m := range st.modifications {
-				fmt.Fprintf(&s, "\n    modify by %s", bindingBody(m))
+				fmt.Fprintf(s, "%s  modify by %s", nl, bindingBody(m))
 			}
 		}
 	}
-	return s.String()
 }
 
 // bindingBody renders what a binding does, its condition and where it is defined.
@@ -166,6 +187,8 @@ func (p *Plan) DOT() string {
 		switch st.kind {
 		case ImportStep:
 			label += "\\n(imported)"
+		case LocalStep:
+			label += "\\n(local)"
 		case SetStep:
 			label += fmt.Sprintf("\\n(%d elements)", len(st.elements))
 		default:

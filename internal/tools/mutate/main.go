@@ -73,6 +73,20 @@ func run(filter string) error {
 	if len(selected) == 0 {
 		return fmt.Errorf("no mutant matches %q", filter)
 	}
+	// every mutant must apply before any is run: the code may have moved on
+	var stale []string
+	for _, m := range selected {
+		original, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(m.File)))
+		if err != nil {
+			return err
+		}
+		if n := bytes.Count(original, []byte(m.Old)); n != 1 {
+			stale = append(stale, fmt.Sprintf("%s: the fragment occurs %d times in %s, expected once:\n%s", m.Name, n, m.File, m.Old))
+		}
+	}
+	if len(stale) > 0 {
+		return fmt.Errorf("%d mutants do not apply:\n\n%s", len(stale), strings.Join(stale, "\n\n"))
+	}
 	for _, m := range selected {
 		key := strings.Join(m.Tests, " ")
 		if tested[key] {
