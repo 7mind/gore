@@ -52,12 +52,26 @@ github.com/7mind/gore            package distage: everything a user imports
   planner.go plan.go issue.go    compile, Injector.Plan, Plan, Issue, PlanningError
   produce.go locator.go          Injector.Produce, Run, Locator, the errors of provisioning
   verify.go                      Injector.Verify, Report
+  cli                            package cli: the command line of a role application
+    parser.go args.go            Parse, RoleAppArgs, EntrypointArgs
+    schema.go check.go format.go ParserDef, Check, the help text
+  roles                          package roles: several entrypoints in one program
+    role.go info.go              Task, Service, Descriptor, MakeTask, MakeService, discovery
+    launcher.go                  App, Run, Main, what the launcher provides
+    activation.go logger.go      choices of -u, the logger of -ll and -lf
+    bundled.go check.go          :help, :all-tasks, :all-roles; App.Check
   internal/solver                the semantics, on integers: Problem, Solve, Verify
   internal/conformance           the comparison with Scala distage: models, protocol, corpus
+  internal/conformance/clicorpus the comparison with the Scala command-line parser
   internal/gen                   generator of the arity adapters
   internal/tools/mutate          the mutant runner and the list of mutants
-  examples/shop                  an application with three axes
+  examples/quickstart            the program that README.md quotes
+  examples/shop                  an application with three axes, also as a role application
 ```
+
+The packages `cli` and `roles` use the public API of package distage and nothing else of it, with
+one exception: the position recorded for a binding looks through the functions of package `roles`
+(`origin.go`), so that a role has the position of its declaration in the application.
 
 `internal/solver` knows nothing about Go types, constructors or modules. A problem has keys and
 axes numbered from zero, bindings with a kind (define, mutate, element), tags and dependencies, and

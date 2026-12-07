@@ -464,6 +464,8 @@ func (a App) Run(ctx context.Context, args []string, options ...RunOption) (err 
 		}
 		if serr := stopService(cleanup, started[i].stop); serr != nil {
 			errs = append(errs, fmt.Errorf("the service :%s failed to stop: %w", started[i].id, serr))
+			log.Error("Role failed to stop", "role", started[i].id, "error", serr.Error())
+			continue
 		}
 		log.Info("Role stopped", "role", started[i].id)
 	}

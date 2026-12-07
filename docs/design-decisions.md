@@ -164,6 +164,64 @@ occurs twice needs explicit positions. What a factory makes belongs to its calle
 neither shares nor releases it. The same can always be written by hand, as a constructor that
 returns a closure.
 
+## Roles and the command line
+
+What a launch does is specified in [roles.md](roles.md); this section gives the reasons.
+
+**Roles are bindings with an annotation.** A role is declared where its component is bound, and the
+launcher finds roles by reading the module. For that a binding can carry annotations: values that
+planning ignores and tools read back (`Annotated`, `Binding.Annotations`). Upstream does the same
+with a tag on the binding. Rejected: a registry of roles beside the module, which has to be kept
+in step with it by hand; and an interface that a role type implements to describe itself, which
+ties the name of a role to a type and needs an instance before anything is planned.
+
+**Two functions declare roles.** `MakeTask[T Task]` and `MakeService[T Service]` let the compiler
+check the kind. One function for both would need a constraint that is a union of two interfaces
+with methods, which Go does not have, or a check at run time.
+
+**A service returns its stop function.** `Start` returns when the service runs, with the function
+that stops it. The launcher therefore knows when a service has started, can start the next one
+after it, tell a failure to start from a later one, and stop the services one by one in reverse.
+Rejected: a blocking `Run(ctx) error`, as is common with `errgroup`. With it all services end
+together when the context does, in no order, and "has started" is not observable. A service
+written that way is adapted in three lines: start a goroutine, return a function that cancels it
+and waits.
+
+**The launcher is a value.** Upstream assembles its launcher from bindings that an application can
+override one by one. Here `roles.App` has fields for what applications set (name, module, default
+activation, required roles, options), and what the launcher provides to the application is bound
+in the module that is planned, where a binding of the application replaces it. That covers the
+logger, the output and the rest of the table in roles.md without a second mechanism.
+
+**The command line is checked against what is declared.** An option that neither the launcher, the
+application nor the role declares is an error, as are free arguments for a role that takes none.
+Upstream ignores both and lists the check as work to do. A mistyped `--lisen=:80` that silently
+leaves a server on its default port is the case this prevents.
+
+**The parser is upstream's, including what looks odd.** `:name` starts a role even after `--`, and
+a flag before a plain word takes the word as its value. Both are kept, and 34,425 recorded parses
+hold the port to it. Changing them would make a command line mean something else here than under
+the Scala launcher while both accept it. Rejected: the standard `flag` package for each section,
+whose grammar differs (it stops at the first free argument, and `-name value` and `-name=value`
+are treated differently).
+
+**Roles print to an output, the launcher logs elsewhere.** What a role is asked for (the help, a
+report) goes to `roles.Output`, the standard output of a program; the log goes to the standard
+error. The output of a task can then be piped, and a test captures the two separately.
+
+**The wiring check plans what a launch plans.** `App.Check` builds the module of a launch, with
+empty stand-ins for the values of a command line, and verifies the selected roles as roots. A
+defect that a launch would meet under some activation is therefore one that the check meets.
+
+**No configuration files.** Upstream's launcher loads HOCON files and binds their sections to
+types. That is a subsystem of its own: a format, merging, and bindings from sections to types. It
+is left out until the format is decided. An application declares options of its command line and
+binds components that read them from `cli.RoleAppArgs`.
+
+**The origin of a role is where the application declares it.** The position of a binding is that
+of the caller of the function that makes it. For a role that function is in package `roles`, so
+the position looks through that package to the line of the application.
+
 ## Naming
 
 `Injector`, `Plan`, `Locator`, `Module` and `Subcontext` are the names of the Scala library. A
@@ -176,7 +234,7 @@ path.
 
 Weak references in sets, auto-sets, `Roots.Everything`, locator privacy, integration checks,
 by-name parameters, automatic implementations of interfaces, effect types, configuration binding,
-roles, plugins and the testkit. Cycle proxies will not be ported.
+plugins and the testkit. Cycle proxies will not be ported.
 
 ## Known limits
 
@@ -187,4 +245,8 @@ roles, plugins and the testkit. Cycle proxies will not be ported.
   share, so agreement cannot be shown there.
 - Verification can need a number of partial activations that is exponential in the number of axes
   on adversarial modules; the budget makes that visible and does not solve it.
+- The role launcher is checked by transcribed upstream tests and by tests of its own, not by a
+  recording of the Scala launcher, which needs an effect type, configuration and its logger to run.
+- The recorded command lines are built from 24 ASCII tokens. The parser handles other arguments by
+  the same rules, but no recording shows that upstream agrees on them.
 - The timings in this file are single runs on one shared machine.

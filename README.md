@@ -3,7 +3,8 @@
 A dependency injection library in which one module describes every way to assemble an
 application, and all of them can be checked before anything is constructed. It is a Go port of the
 core of [distage](https://izumi.7mind.io/distage/), the dependency injection library of the Scala
-project [Izumi](https://github.com/7mind/izumi).
+project [Izumi](https://github.com/7mind/izumi), and of its role launcher, which makes one program
+of several entrypoints and lets every launch choose among them.
 
 **Status:** new and unreleased. The API can still change and there are no tagged versions. It needs
 Go 1.26 or later and has no dependencies outside the standard library.
@@ -332,6 +333,124 @@ would give, computed without enumerating them. A report lists
   given;
 - whether the work stopped at its `Budget`. An incomplete report is not a success.
 
+## Roles
+
+An application often has several entrypoints: a server, a migration, a one-off report. Package
+`roles` puts them into one program and lets every launch choose which of them to run, as the role
+launcher of distage-framework does. A role is a component that is started from the command line: a
+task does its work and ends, a service runs until the application is stopped.
+
+```go
+// A component that both roles use.
+type Database struct{ name string }
+
+func Connect() (*Database, func(), error) {
+	fmt.Println("connect to postgres")
+	return &Database{name: "postgres"}, func() { fmt.Println("disconnect from postgres") }, nil
+}
+
+// Migrate is a task: it does its work and ends.
+type Migrate struct{ db *Database }
+
+func (m *Migrate) Start(_ context.Context, args cli.EntrypointArgs) error {
+	fmt.Println("migrate", m.db.name, "to version", strings.Join(args.FreeArgs, " "))
+	return nil
+}
+
+// API is a service: it runs until the application is stopped.
+type API struct{ db *Database }
+
+var (
+	apiOptions = cli.NewParserDef()
+	listen     = apiOptions.Arg("listen", "l", "the address to listen on", "<host:port>")
+)
+
+func (a *API) Start(_ context.Context, args cli.EntrypointArgs) (distage.Release, error) {
+	address, _ := args.FindValue(listen)
+	fmt.Println("serve", a.db.name, "on", address.Value)
+	return func(context.Context) error { fmt.Println("stop serving"); return nil }, nil
+}
+
+var Repo = distage.DefineAxis("repo", "prod", "dummy")
+
+// The roles are declared next to the components they use.
+var Shop = roles.App{
+	Name: "shop",
+	Module: distage.ModuleOf(
+		roles.MakeTask[*Migrate](roles.Descriptor{ID: "migrate", Doc: "bring the schema to a version", FreeArgs: true}).
+			From(func(db *Database) *Migrate { return &Migrate{db: db} }),
+		roles.MakeService[*API](roles.Descriptor{ID: "api", Doc: "serve the API", Options: apiOptions}).
+			From(func(db *Database) *API { return &API{db: db} }),
+
+		distage.Make[*Database]().Tagged(Repo.Is("prod")).FromResource(Connect),
+		distage.Make[*Database]().Tagged(Repo.Is("dummy")).FromValue(&Database{name: "memory"}),
+
+		roles.Bundled, // :help, :all-tasks, :all-roles
+	),
+	DefaultActivation: distage.Activate(Repo.Is("dummy")),
+}
+
+// One launch runs the roles that its command line names. In a program this is
+//
+//	func main() { roles.Main(Shop) }
+//
+// and the command line is
+//
+//	shop -u repo:prod :migrate 42 :api --listen=:8080
+func Example() {
+	err := Shop.Run(context.Background(),
+		[]string{"-u", "repo:prod", ":migrate", "42", ":api", "--listen=:8080"},
+		roles.WithOutput(os.Stdout, io.Discard), // leave the log of the launcher out
+		roles.ExitImmediately(),                 // do not wait for a signal
+	)
+	fmt.Println("error:", err)
+	// Output:
+	// connect to postgres
+	// migrate postgres to version 42
+	// serve postgres on :8080
+	// stop serving
+	// disconnect from postgres
+	// error: <nil>
+}
+```
+
+In a program the last part is `func main() { roles.Main(Shop) }`, and the launch above is the
+command line `shop -u repo:prod :migrate 42 :api --listen=:8080`.
+
+- **One plan for the launch.** The roles named on the command line are the roots of one plan. The
+  database above is connected once for both roles, and a launch of `:migrate` alone constructs
+  nothing of the API.
+- **Order.** Tasks run first, in the order of the command line; then the services start. On SIGINT
+  or SIGTERM, or when a component asks for it through `roles.ShutdownInitiator`, the services are
+  stopped in reverse and everything acquired is released. The same happens when a task or a service
+  fails, and the failure is returned.
+- **The command line.** Options of the application come first, then a section per role:
+  `shop [options] :role [options] [-- free arguments] :role ...`. The launcher understands
+  `-u axis:choice` (repeatable), `-ll level` and `-lf text|json` for its `log/slog` logger. An
+  application declares further options in `App.Options`, a role in its descriptor. An option that
+  nobody declared is an error, as are free arguments for a role that takes none, an unknown role
+  and an unknown choice.
+- **Bundled roles.** `roles.Bundled` adds `:help`, which prints the options, the roles and the
+  axes, and `:all-tasks` and `:all-roles`.
+- **Checked in a test.** `App.Check` verifies that every role can be assembled under every
+  activation, without starting anything. Its configuration can leave roles out (`"* -experimental"`)
+  and exclude combinations of choices that the application does not support
+  (`"repo:dummy world:real"`).
+
+```go
+func TestWiring(t *testing.T) {
+	if err := Shop.Check(roles.CheckConfig{}).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+Package `cli` is the parser of that command line. It parses 34,425 recorded command lines as the
+parser of the Scala launcher does and renders the same help text. [docs/roles.md](docs/roles.md)
+describes a launch step by step, what happens on every kind of failure, and the differences from
+upstream; the main ones are that roles come from the module instead of from scanned plugins, that
+there are no configuration files, and that undeclared options are errors.
+
 ## What is guaranteed
 
 - Planning and verification call no constructor and acquire nothing.
@@ -367,9 +486,12 @@ Deliberate differences:
 5. Dependency cycles are errors. There are no proxies.
 6. Modifications apply in the order of their definition.
 
+The role launcher and its command-line parser are ported from distage-framework; see
+[Roles](#roles) above and [docs/roles.md](docs/roles.md).
+
 Not ported: weak references in sets, auto-sets, `Roots.Everything`, locator privacy, integration
 checks, by-name parameters, automatic implementations of interfaces, effect types, configuration
-binding, roles, plugins and the testkit.
+binding, plugins and the testkit.
 
 [docs/design-decisions.md](docs/design-decisions.md) gives the reasons and the rejected
 alternatives, [docs/upstream-reference.md](docs/upstream-reference.md) the upstream revisions.
@@ -382,7 +504,9 @@ alternatives, [docs/upstream-reference.md](docs/upstream-reference.md) the upstr
 | Verification | Compared with planning under every activation on 40,000 random problems per run, and by a fuzz target |
 | Releases | A failure injected at every constructor call of 516 random plans, as an error and as a panic |
 | Subcontexts | The tests of upstream `SubcontextTest` that do not concern effect types, transcribed |
-| The tests themselves | A fixed list of 160 single changes to the library, each of which the tests must notice (`make mutants`) |
+| Command-line parser | 34,425 recorded answers of the Scala parser, and the help it renders for six schemas, byte for byte |
+| Role launcher | The tests of upstream `RoleAppTest` that are in scope, transcribed; and the example program, built and run as a process that is stopped by SIGINT and by SIGTERM |
+| The tests themselves | A fixed list of 264 single changes to the library, each of which the tests must notice (`make mutants`) |
 
 ## Performance
 
@@ -405,16 +529,20 @@ report.
 ## Examples
 
 - [`example_test.go`](example_test.go): one runnable example per feature.
+- [`roles/example_test.go`](roles/example_test.go): the role application quoted above, and
+  examples of the wiring check and of a component that ends the application.
 - [`examples/shop`](examples/shop): an application with three axes (repository, outside world, who
   manages the data directory), a set, a modification, a factory, a subcontext per request and
   resources. Its tests assemble it for production, for an integration test and for a unit test, and
-  show a broken variant with its counterexample.
+  show a broken variant with its counterexample. It is also a role application
+  ([`launcher.go`](examples/shop/launcher.go)) with a service, two tasks and options of its own:
 
 ```sh
-go run ./examples/shop/cmd/shop                     # orders in memory, payments recorded
-go run ./examples/shop/cmd/shop -repo prod          # orders in a directory made for the run
-go run ./examples/shop/cmd/shop -plan -repo prod    # print the plan and stop
-go run ./examples/shop/cmd/shop -verify             # check every assembly and stop
+go run ./examples/shop/cmd/shop :help
+go run ./examples/shop/cmd/shop :seed alice:100 bob:200           # place two orders and end
+go run ./examples/shop/cmd/shop :api --listen=127.0.0.1:8080      # serve until interrupted
+go run ./examples/shop/cmd/shop -u repo:prod :seed alice:100 :api # seed, then serve from the same repository
+go run ./examples/shop/cmd/shop -u world:real --payments-url=http://127.0.0.1:9000 :health  # needs a payment service there
 ```
 
 ## Development
@@ -430,6 +558,7 @@ make record    # record the corpus again from Scala distage (scala-cli, network)
 | Document | Content |
 | --- | --- |
 | [docs/activation-semantics.md](docs/activation-semantics.md) | The specification: selection, sets, reachability, subcontexts, verification, differences from upstream |
+| [docs/roles.md](docs/roles.md) | Roles and the launcher: the command line, what a launch does, failures, the wiring check, differences from upstream |
 | [docs/architecture.md](docs/architecture.md) | Phases, packages, the path from a definition to a component |
 | [docs/design-decisions.md](docs/design-decisions.md) | Decisions, rejected alternatives, limits |
 | [docs/upstream-reference.md](docs/upstream-reference.md) | Upstream revisions and sources |
@@ -440,4 +569,6 @@ make record    # record the corpus again from Scala distage (scala-cli, network)
 - Dependency cycles are rejected, not resolved.
 - The recorded corpus covers bindings, set elements and modifications in small acyclic modules. It
   does not cover subcontexts.
+- The role launcher reads no configuration files. An application declares options of its command
+  line instead.
 - No licence has been chosen yet.

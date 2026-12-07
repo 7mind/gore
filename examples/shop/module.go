@@ -92,8 +92,19 @@ var Requests = distage.ModuleOf(
 	distage.Make[*OrderHandler]().From(NewOrderHandler),
 )
 
-// App is the whole application.
-var App = distage.ModuleOf(
+// Logging binds the logger of the application where nothing else provides one. Under the role
+// launcher (launcher.go) the logger is the launcher's, set up from its command line.
+var Logging = distage.ModuleOf(
+	distage.Make[*slog.Logger]().From(func(out io.Writer) *slog.Logger {
+		return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: dropTime}))
+	}),
+)
+
+// App is the whole application, with a logger of its own.
+var App = distage.ModuleOf(Core, Logging)
+
+// Core is the application without its logger.
+var Core = distage.ModuleOf(
 	Storage,
 	Payments,
 
@@ -101,9 +112,7 @@ var App = distage.ModuleOf(
 	distage.Make[Clock]().FromValue(SystemClock{}),
 	distage.Make[Clock]().Tagged(World.Is(WorldMock)).Using(distage.KeyOf[FixedClock]()),
 
-	distage.Make[*slog.Logger]().From(func(out io.Writer) *slog.Logger {
-		return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: dropTime}))
-	}),
+	// whichever logger there is, what the application logs is marked as its own
 	distage.Modify[*slog.Logger]().By(func(log *slog.Logger) *slog.Logger { return log.With("app", "shop") }),
 
 	distage.Make[ReceiptPrinter]().From(distage.Factory[ReceiptPrinter](NewReceipt)),

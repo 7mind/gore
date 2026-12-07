@@ -62,6 +62,12 @@
 // releases what was acquired, in reverse order. [Injector.Plan] and [Injector.Produce] do the same
 // in steps, and [Get] reads a locator.
 //
+// # Several entrypoints
+//
+// Package roles, in github.com/7mind/gore/roles, runs an application that has several
+// entrypoints, such as a server and a migration, and lets every launch choose among them on its
+// command line. Package cli, beside it, parses that command line.
+//
 // # Where the rules are written down
 //
 // The rule that selects a binding, the meaning of an activation that leaves axes open, and what

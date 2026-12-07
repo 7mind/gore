@@ -782,6 +782,19 @@ func TestFailures(t *testing.T) {
 	if !errors.As(r.err, &pe) || pe.Value != "oops" || !bytes.Contains(pe.Stack, []byte("roles_test")) {
 		t.Fatalf("the panic is not reported as one: %v", r.err)
 	}
+	// the log tells which services stopped and which did not
+	for _, line := range []string{
+		`level=ERROR msg="Role failed to stop" role=s3 error="panic: oops"`,
+		`level=INFO msg="Role stopped" role=s2`,
+		`level=ERROR msg="Role failed to stop" role=s1 error=boom`,
+	} {
+		if !strings.Contains(r.stderr, line) {
+			t.Errorf("the log lacks %q:\n%s", line, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, `msg="Role stopped" role=s1`) || strings.Contains(r.stderr, `msg="Role stopped" role=s3`) {
+		t.Errorf("a service that failed to stop is logged as stopped:\n%s", r.stderr)
+	}
 
 	// a role panics when it starts
 	j = &journal{}
