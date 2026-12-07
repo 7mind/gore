@@ -52,4 +52,4 @@ fixtures under `distage/distage-framework/src/test/scala/izumi/distage/roles/tes
 and `distage/distage-core/src/test/scala/izumi/distage/fixtures/PlanVerifierCases.scala`. Every Go
 test derived from one of them names the upstream test in a comment.
 
-izumi is distributed under the BSD 2-Clause licence.
+izumi is distributed under the BSD 2-Clause licence, this repository under the MIT licence.

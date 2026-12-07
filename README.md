@@ -571,4 +571,7 @@ make record    # record the corpus again from Scala distage (scala-cli, network)
   does not cover subcontexts.
 - The role launcher reads no configuration files. An application declares options of its command
   line instead.
-- No licence has been chosen yet.
+
+## Licence
+
+[MIT](LICENSE).
