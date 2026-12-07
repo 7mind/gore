@@ -129,8 +129,6 @@ The module path ends in `gore` and the package is named `distage`, so import it 
 import distage "github.com/7mind/gore"
 ```
 
-While the repository is private, the Go command needs `GOPRIVATE=github.com/7mind/gore`.
-
 ## Concepts
 
 | Concept | Meaning | In code |
