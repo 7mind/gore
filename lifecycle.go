@@ -13,7 +13,8 @@ type Release func(ctx context.Context) error
 // directly or as the result of a constructor whose parameters are injected.
 //
 // A constructor does not have to mention this type to be a resource: FromResource also accepts
-// functions that return a cleanup function next to the value, see [Resource].
+// functions that return a cleanup function next to the value, see [Resource]. Use [Fork] to
+// manage a background goroutine as a resource.
 type Lifecycle[T any] struct {
 	Acquire func(ctx context.Context) (T, error)
 	// Release may be nil when there is nothing to release.

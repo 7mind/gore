@@ -276,22 +276,22 @@ var mutants = []Mutant{
 	{
 		Name:  "resource: two acquisitions are released in the order they were made",
 		File:  "functoid.go",
-		Old:   "return errors.Join(second(ctx), first(ctx))",
-		New:   "return errors.Join(first(ctx), second(ctx))",
+		Old:   "return errors.Join(callRelease(ctx, second), callRelease(ctx, first))",
+		New:   "return errors.Join(callRelease(ctx, first), callRelease(ctx, second))",
 		Tests: rootTests,
 	},
 	{
 		Name:  "resource: the first acquisition leaks when the second fails",
 		File:  "functoid.go",
-		Old:   "\t\t\tif relA != nil {\n\t\t\t\terr = errors.Join(err, relA(context.WithoutCancel(ctx)))\n\t\t\t}\n",
+		Old:   "\t\tdefer releaseOnAbort(ctx, relA, &release, &err)\n",
 		New:   "",
 		Tests: rootTests,
 	},
 	{
 		Name:  "resource: a panic after acquisition leaks the resource",
 		File:  "functoid.go",
-		Old:   "\t\tif rel != nil {\n\t\t\t_ = rel(context.Background())\n\t\t}\n\t\tpanic(r)",
-		New:   "\t\tpanic(r)",
+		Old:   "\t\tdefer releaseOnAbort(ctx, rel, &release, &err)\n",
+		New:   "",
 		Tests: rootTests,
 	},
 	// ---- assisted injection ----

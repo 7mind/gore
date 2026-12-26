@@ -136,6 +136,38 @@ func ExampleMakeDSL_FromResource() {
 	// close database
 }
 
+// Run cancels and joins the worker before returning, even if the caller never waits on it.
+func ExampleFork() {
+	names := make(chan string)
+	module := distage.ModuleOf(
+		distage.Make[Greeter]().From(NewCasual),
+		distage.Make[distage.Fiber]().FromResource(func(g Greeter) distage.Lifecycle[distage.Fiber] {
+			return distage.Fork(func(ctx context.Context) error {
+				for {
+					select {
+					case name := <-names:
+						fmt.Println(g.Greet(name))
+					case <-ctx.Done():
+						fmt.Println("worker stopped")
+						return ctx.Err()
+					}
+				}
+			})
+		}),
+	)
+	err := distage.NewInjector().Run(ctx, module, distage.Activation{}, func(f distage.Fiber) {
+		select {
+		case names <- "Ada":
+		case <-f.Done(): // Run reports the worker's error on release
+		}
+	})
+	fmt.Println("returned:", err)
+	// Output:
+	// Hi Ada
+	// worker stopped
+	// returned: <nil>
+}
+
 // The elements of a set are bound one by one, each under its own condition.
 func ExampleMany() {
 	module := distage.ModuleOf(

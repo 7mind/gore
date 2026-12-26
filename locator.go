@@ -170,7 +170,7 @@ type ReleaseError struct {
 func (e *ReleaseError) Error() string { return fmt.Sprintf("release of %s: %v", e.Key, e.Err) }
 func (e *ReleaseError) Unwrap() error { return e.Err }
 
-// PanicError is the error that a panic of a constructor or of a release function is turned into.
+// PanicError records a panic of a constructor, a release function or a worker started by [Fork].
 type PanicError struct {
 	// Value is what was passed to panic.
 	Value any

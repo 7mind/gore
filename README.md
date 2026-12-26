@@ -210,6 +210,26 @@ distage.Many[Route]().
 A weak target must be bound in this scope. A value from a parent locator or a caller-supplied
 local does not count. A retained member participates in dependency ordering and cycle checks.
 
+### Background workers
+
+`Fork` makes a goroutine a resource. Bind it directly or in a constructor that receives its
+dependencies. Here `RefreshLoop` has the signature `func(context.Context) error`:
+
+```go
+distage.Make[distage.Fiber]().FromResource(func(index *Index) distage.Lifecycle[distage.Fiber] {
+	return distage.Fork(index.RefreshLoop)
+})
+```
+
+Only a plan that needs the `Fiber` starts it. Each acquisition starts a new worker with a child
+of the provisioning context. It does not wait for readiness. To supervise a worker, select on
+`f.Done()` and call `f.Wait()` for its result. `f.Cancel()` asks it to stop.
+
+Closing the locator cancels the worker and waits for it **before releasing its dependencies**.
+The worker must honour cancellation; a cleanup deadline cannot force a goroutine to stop.
+`Wait` and cleanup both report failures, including panics. Returning `context.Canceled` itself
+when cancelled is normal shutdown. See `ExampleFork` in [example_test.go](example_test.go).
+
 ### Named dependencies
 
 Parameters of a Go function have no names that a library could read. A named dependency is declared
@@ -576,7 +596,7 @@ make record    # record the corpus again from Scala distage (scala-cli, network)
 
 ## Limits
 
-- Provisioning is sequential: components are constructed one after another.
+- Provisioning is sequential: `Fork` starts background work, not parallel constructors.
 - Dependency cycles are rejected, not resolved.
 - The recorded corpus covers bindings, set elements and modifications in small acyclic modules. It
   does not cover weak references or subcontexts.

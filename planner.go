@@ -397,10 +397,10 @@ func Inherit(parent *Locator) InjectorOption {
 	return func(inj *Injector) { inj.parent = parent }
 }
 
-// CleanupTimeout bounds the time that releasing takes when the injector itself has to release:
-// after a failed Produce and at the end of Run. The release functions then receive a context with
-// that deadline. Without the option their context has no deadline. In both cases it is not
-// cancelled when the context of the call is, so that a cancelled application can still clean up.
+// CleanupTimeout sets a deadline on the release context after a failed Produce and at the end
+// of Run. Without the option the context has no deadline. In both cases it is not cancelled
+// when the context of the call is, so that a cancelled application can still clean up.
+// The deadline does not interrupt a release function: [Fork], for example, always joins its worker.
 func CleanupTimeout(d time.Duration) InjectorOption {
 	return func(inj *Injector) { inj.cleanupTimeout = d }
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime/debug"
 )
 
 //go:generate go run ./internal/gen/cmd -out functoid_arity_gen.go
@@ -160,14 +161,18 @@ func IdentityKey[T any](key Key) Functoid[T] {
 	return Functoid[T]{p: p}
 }
 
-// releaseOnPanic releases what was acquired if the code that follows panics: a resource must not
-// leak because a function composed after its acquisition failed.
-func releaseOnPanic(rel Release) {
-	if r := recover(); r != nil {
-		if rel != nil {
-			_ = rel(context.Background())
+// Until the composed provider returns a release, each acquisition is still ours. The defer
+// runs on an error, a panic or Goexit, even if the next provider never returns.
+func releaseOnAbort(ctx context.Context, acquired Release, returned *Release, err *error) {
+	if acquired == nil || *returned != nil {
+		return
+	}
+	if cleanup := callRelease(context.WithoutCancel(ctx), acquired); cleanup != nil {
+		// A panic normally propagates to the locator. If cleanup failed too, report both.
+		if r := recover(); r != nil {
+			*err = &PanicError{Value: r, Stack: debug.Stack()}
 		}
-		panic(r)
+		*err = errors.Join(*err, cleanup)
 	}
 }
 
@@ -182,12 +187,12 @@ func Map[A, B any](f Functoid[A], g func(A) B) Functoid[B] {
 	}
 	q := *p
 	q.out = reflect.TypeFor[B]()
-	q.call = func(ctx context.Context, a []any) (any, Release, error) {
+	q.call = func(ctx context.Context, a []any) (value any, release Release, err error) {
 		v, rel, err := p.call(ctx, a)
 		if err != nil {
 			return nil, nil, err
 		}
-		defer releaseOnPanic(rel)
+		defer releaseOnAbort(ctx, rel, &release, &err)
 		return g(arg[A](v)), rel, nil
 	}
 	return Functoid[B]{p: &q}
@@ -201,7 +206,7 @@ func joinRelease(first, second Release) Release {
 		return first
 	}
 	// what was acquired last is released first
-	return func(ctx context.Context) error { return errors.Join(second(ctx), first(ctx)) }
+	return func(ctx context.Context) error { return errors.Join(callRelease(ctx, second), callRelease(ctx, first)) }
 }
 
 // Map2 combines the values of two functoids. The result depends on everything either of them
@@ -225,21 +230,18 @@ func Map2[A, B, C any](fa Functoid[A], fb Functoid[B], g func(A, B) C) Functoid[
 		line:     pa.line,
 		resource: pa.resource || pb.resource,
 	}
-	q.call = func(ctx context.Context, a []any) (any, Release, error) {
+	q.call = func(ctx context.Context, a []any) (value any, release Release, err error) {
 		va, relA, err := pa.call(ctx, a[:split])
 		if err != nil {
 			return nil, nil, err
 		}
+		defer releaseOnAbort(ctx, relA, &release, &err)
 		vb, relB, err := pb.call(ctx, a[split:])
 		if err != nil {
-			if relA != nil {
-				err = errors.Join(err, relA(context.WithoutCancel(ctx)))
-			}
 			return nil, nil, err
 		}
-		rel := joinRelease(relA, relB)
-		defer releaseOnPanic(rel)
-		return g(arg[A](va), arg[B](vb)), rel, nil
+		defer releaseOnAbort(ctx, relB, &release, &err)
+		return g(arg[A](va), arg[B](vb)), joinRelease(relA, relB), nil
 	}
 	return Functoid[C]{p: q}
 }

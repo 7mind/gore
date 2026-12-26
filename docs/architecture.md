@@ -46,6 +46,7 @@ github.com/7mind/gore            package distage: everything a user imports
   functoid_go127.go              combinators as generic methods, Go 1.27 and later
   factory.go                     assisted injection
   lifecycle.go                   Release, Lifecycle[T]
+  fork.go                        Fork, Fiber
   axis.go                        Axis, Choice, Activation, the axes of a module
   binding.go module.go           Binding, Module, ModuleOf, OverriddenBy, Validate
   dsl_make.go dsl_set.go dsl_modify.go subcontext.go   the fluent definitions
@@ -109,6 +110,10 @@ the provisioning call. Several parameters can fold into one argument of the unde
 that is how a struct with `di` tags is filled. `Functoid[T]` is a provider with a type and,
 possibly, the error of its construction, which travels with it into the module.
 
+A composed provider owns each resource it acquires until it returns a release function to its
+caller. If another provider or the mapping function fails, panics or calls `runtime.Goexit`,
+`Map` and `Map2` release what they acquired in reverse order. This includes joining workers.
+
 Reflection is used to read signatures, and to call constructors given as plain functions. The
 generated adapters `Fn1`, `Fn2`, ... read the types from their type parameters and call the
 constructor directly.
@@ -121,7 +126,7 @@ constructor directly.
 | `ActivationError` | `Plan`, `Run` | the activation |
 | `PlanningError` | `Plan`, `Run` | every `Issue`: kind, key, path from a root, bindings concerned |
 | `ProvisioningError` | `Produce`, `Run`, `Subcontext.Run` | key, binding, cause, errors of the cleanup |
-| `PanicError` | inside the two below and above | the value and the stack |
+| `PanicError` | `Fiber.Wait`, or inside a provisioning or release error | the value and the stack |
 | `ReleaseError` (joined) | `Close` | the key whose release failed |
 | `VerificationError` | `Report.Err` | the report |
 
@@ -131,6 +136,10 @@ Modules, plans and injectors are immutable and can be shared. A locator does not
 `Produce` returned it; reading it needs no lock, and `Close` may race with readers. Provisioning
 itself is sequential: the steps of a plan run one after another on the calling goroutine. A
 subcontext may be run from many goroutines; every run has a locator of its own.
+
+`Fork` is a `Lifecycle[Fiber]`, not a scheduling mode. Its state belongs to one acquisition.
+The worker writes its result before closing `Done`, which lets every `Wait` read the same result.
+Rollback, `Close`, `Run` and subcontexts all use the ordinary release path to cancel and join it.
 
 ## Tests
 

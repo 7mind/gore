@@ -27,6 +27,11 @@ type Service interface {
 `Service.Start` returns once the service runs; what takes long belongs in a goroutine. The function
 it returns stops the service and may be nil.
 
+For a worker that should run for the lifetime of the graph, bind `distage.Fork` with
+`FromResource`. It starts during provisioning, **before** tasks or services start. A worker
+exiting does not stop the launcher; use `ShutdownInitiator` if it should. For work that must
+wait for tasks to finish or signal readiness, keep startup in `Service.Start`.
+
 A role is declared in a module, next to the components it uses, with a descriptor that names it:
 
 ```go

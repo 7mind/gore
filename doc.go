@@ -60,7 +60,8 @@
 //
 // [Injector.Run] plans the parameters of the function, constructs them, calls the function and
 // releases what was acquired, in reverse order. [Injector.Plan] and [Injector.Produce] do the same
-// in steps, and [Get] reads a locator.
+// in steps, and [Get] reads a locator. [Fork] makes a background goroutine a resource: closing
+// the locator cancels and joins the worker before releasing its dependencies.
 //
 // # Several entrypoints
 //

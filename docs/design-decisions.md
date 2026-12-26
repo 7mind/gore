@@ -138,6 +138,14 @@ number of regions. Reporting every region can be exponentially long.
 **Sequential.** Steps run one after another on the calling goroutine. Parallel provisioning was not
 in scope and would need a policy for the order of releases.
 
+**A background worker is a resource, not a parallel constructor.** `Fork` adapts the idea of
+`Lifecycle.fork` to a goroutine with a child context. A worker runs until it returns or cooperates
+with cancellation. Releasing it must wait even past a cleanup deadline: returning early would let
+the locator close resources still in use. The application can observe the worker's exit through
+`Fiber.Done` and `Wait`; it decides whether to stop. Cleanup also reports the result, so ignoring
+the handle does not lose a failure. Only a bare `context.Canceled` returned with a cancelled
+worker context is treated as success, not a deadline, a wrapped error or a joined error.
+
 **A panic of a constructor is an error of `Produce`.** By the time it is returned, everything that
 was acquired has been released, and the error carries the key, the binding and the stack. A
 constructor that ends the goroutine (`runtime.Goexit`, which `t.FailNow` calls) cannot be turned

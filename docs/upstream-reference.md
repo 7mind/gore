@@ -29,6 +29,7 @@ Paths are relative to the repository root.
 | Functoid, provider, keys | `fundamentals/fundamentals-functoid/src/main/scala/izumi/distage/model/providers/{AbstractFunctoid,SimpleFunctoids}.scala`, `.../model/reflection/{Provider,DIKey,LinkedParameter,SafeType}.scala` |
 | Plan and operations | `distage/distage-core-api/src/main/scala/izumi/distage/model/plan/{Plan,ExecutableOp,Wiring,Roots}.scala`, `.../model/PlannerInput.scala` |
 | Provisioning | `distage/distage-core/src/main/scala/izumi/distage/provisioning/PlanInterpreterNonSequentialRuntimeImpl.scala`, `.../provisioning/strategies/*.scala` |
+| Background workers | `fundamentals/fundamentals-bio/src/main/scala/izumi/functional/lifecycle/Lifecycle.scala` (`fork`) |
 | Subcontexts | `distage/distage-core-api/src/main/scala/izumi/distage/Subcontext.scala`, `distage/distage-core/src/main/scala/izumi/distage/SubcontextImpl.scala` |
 
 | Command-line parser | `fundamentals/fundamentals-platform/src/main/scala/izumi/fundamentals/platform/cli/{CLIParser,CLIParserImpl,MultiModalArgsParserImpl,SubArgsParser,ParserFailureHandler}.scala`, `.../cli/model/{RoleAppArgs,MultiModalArgs}.scala`, `.../cli/model/schema/{ParserDef,ParserSchema,ParserSchemaFormatter}.scala` |
