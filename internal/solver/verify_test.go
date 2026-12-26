@@ -96,7 +96,7 @@ func exhaustive(t *testing.T, c *solver.Compiled, ex [][]solver.Point) *oracle {
 	}
 	// never selected, although the key is reached and the tags hold somewhere that is permitted
 	for i, b := range p.Bindings {
-		if !o.reached[b.Key] || o.used[i] {
+		if b.Kind == solver.WeakElement || !o.reached[b.Key] || o.used[i] {
 			continue
 		}
 		for _, a := range complete(p) {
@@ -298,7 +298,11 @@ func randomProblem(r *rand.Rand, s shape) *solver.Problem {
 		case s.sets && r.Float64() < 0.25:
 			p.IsSet[k] = true
 			for e := r.Intn(4); e > 0; e-- {
-				p.Bindings = append(p.Bindings, solver.Binding{Key: key, Kind: solver.Element, Tags: tags(0.35), Deps: deps(k)})
+				b := solver.Binding{Key: key, Kind: solver.Element, Tags: tags(0.35), Deps: deps(k)}
+				if len(b.Deps) == 1 && r.Intn(2) == 0 {
+					b.Kind = solver.WeakElement
+				}
+				p.Bindings = append(p.Bindings, b)
 			}
 		default:
 			for d := r.Intn(4); d > 0; d-- {

@@ -401,11 +401,17 @@ func TestCompileRejectsMalformedProblems(t *testing.T) {
 		"tag choice": func(p *solver.Problem) {
 			p.Bindings = []solver.Binding{{Key: 0, Tags: []solver.Point{{Axis: 0, Choice: 2}}}}
 		},
-		"two tags on one axis":    func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Tags: []solver.Point{{0, 0}, {0, 1}}}} },
-		"dependency":              func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Deps: []int32{9}}} },
-		"definition of a set":     func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 1, Kind: solver.Define}} },
-		"mutator of a set":        func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 1, Kind: solver.Mutate}} },
-		"element of a non-set":    func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Kind: solver.Element}} },
+		"two tags on one axis": func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Tags: []solver.Point{{0, 0}, {0, 1}}}} },
+		"dependency":           func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Deps: []int32{9}}} },
+		"definition of a set":  func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 1, Kind: solver.Define}} },
+		"mutator of a set":     func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 1, Kind: solver.Mutate}} },
+		"element of a non-set": func(p *solver.Problem) { p.Bindings = []solver.Binding{{Key: 0, Kind: solver.Element}} },
+		"weak element without target": func(p *solver.Problem) {
+			p.Bindings = []solver.Binding{{Key: 1, Kind: solver.WeakElement}}
+		},
+		"weak element with two targets": func(p *solver.Problem) {
+			p.Bindings = []solver.Binding{{Key: 1, Kind: solver.WeakElement, Deps: []int32{0, 1}}}
+		},
 		"root":                    func(p *solver.Problem) { p.Roots = []int32{2} },
 		"fallback to itself":      func(p *solver.Problem) { p.Fallback[0] = 0 },
 		"fallback out of range":   func(p *solver.Problem) { p.Fallback[0] = 7 },

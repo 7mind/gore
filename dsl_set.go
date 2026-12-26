@@ -21,8 +21,8 @@ type SetDSL[T any] struct {
 //		Add(NewMetricsPlugin)
 //
 // Each element has its own condition; the set holds the elements whose condition the activation
-// satisfies, in the order of their definition. A declared set without such elements is an empty
-// slice, so a component may depend on []T whether or not anything was added.
+// satisfies, in the order of their definition. A [SetDSL.Weak] element also needs a strong path
+// to its target. A declared set without members is an empty slice.
 //
 // A set is a value: every method returns a new one and leaves its receiver unchanged.
 func Many[T any]() SetDSL[T] {
@@ -71,12 +71,12 @@ func (s SetDSL[T]) Named(name string) SetDSL[T] {
 	return sealSet[T](decl, elems, nil)
 }
 
-func (s SetDSL[T]) add(p *Provider, err error, origin Origin) SetDSL[T] {
+func (s SetDSL[T]) add(kind BindingKind, p *Provider, err error, origin Origin) SetDSL[T] {
 	if err == nil {
 		err = checkAssignable(p, reflect.TypeFor[T]())
 	}
 	decl := s.base()
-	e := draft{key: decl.key, kind: ElementBinding, origin: origin}.withProvider(p, err)
+	e := draft{key: decl.key, kind: kind, origin: origin}.withProvider(p, err)
 	elems := append(append(make([]draft, 0, len(s.elems)+1), s.elems...), e)
 	return sealSet[T](decl, elems, s.built)
 }
@@ -85,18 +85,32 @@ func (s SetDSL[T]) add(p *Provider, err error, origin Origin) SetDSL[T] {
 // component. Its result must be assignable to T.
 func (s SetDSL[T]) Add(constructor any) SetDSL[T] {
 	p, err := plainProvider(constructor)
-	return s.add(p, err, callerOrigin())
+	return s.add(ElementBinding, p, err, callerOrigin())
 }
 
 // AddValue adds an element that exists already.
 func (s SetDSL[T]) AddValue(v T) SetDSL[T] {
-	return s.add(valueProvider(v, reflect.TypeFor[T]()), nil, callerOrigin())
+	return s.add(ElementBinding, valueProvider(v, reflect.TypeFor[T]()), nil, callerOrigin())
 }
 
 // Ref adds the component of another key as an element. Its type must be assignable to T.
 func (s SetDSL[T]) Ref(key Key) SetDSL[T] {
 	p, err := refProvider(key, reflect.TypeFor[T]())
-	return s.add(p, err, callerOrigin())
+	return s.add(ElementBinding, p, err, callerOrigin())
+}
+
+// Weak is like [SetDSL.Ref], but does not make the target necessary. The element is included
+// only when the plan already needs the key through a root or a strong dependency and selects a
+// binding for it in this scope. Imports and caller-supplied locals do not count.
+func (s SetDSL[T]) Weak(key Key) SetDSL[T] {
+	if err := keyError(key); err != nil {
+		return s.add(WeakElementBinding, nil, err, callerOrigin())
+	}
+	p, err := refProvider(key, reflect.TypeFor[T]())
+	if err == nil {
+		p.name = "weak"
+	}
+	return s.add(WeakElementBinding, p, err, callerOrigin())
 }
 
 // Tagged makes the element added last conditional: it is in the set only when the activation has

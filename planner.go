@@ -97,9 +97,12 @@ func compile(m Module, roots []Key, space *axisSpace, provided func(Key) bool) (
 			case SetBinding:
 				isSet[k] = true
 				continue
-			case ElementBinding:
+			case ElementBinding, WeakElementBinding:
 				isSet[k] = true
 				sb.Kind = solver.Element
+				if b.Kind == WeakElementBinding {
+					sb.Kind = solver.WeakElement
+				}
 			case ModifyBinding:
 				sb.Kind = solver.Mutate
 			default:

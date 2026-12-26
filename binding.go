@@ -19,6 +19,8 @@ const (
 	ElementBinding
 	// ModifyBinding transforms the component of a key after it was made.
 	ModifyBinding
+	// WeakElementBinding refers to an element only if another path retains it.
+	WeakElementBinding
 )
 
 func (k BindingKind) String() string {
@@ -31,6 +33,8 @@ func (k BindingKind) String() string {
 		return "element"
 	case ModifyBinding:
 		return "modify"
+	case WeakElementBinding:
+		return "weak element"
 	}
 	return fmt.Sprintf("BindingKind(%d)", uint8(k))
 }

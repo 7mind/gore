@@ -94,7 +94,8 @@ undecided condition is not decided but reported as the axis to split on.
    same key of the enclosing scope.
 4. `Solve` walks from the roots: for every key it selects a definition, the modifications that
    apply and, for a set, the elements; it follows their dependencies; it records every failure and
-   goes on with the keys that other bindings reach.
+   goes on with the keys that other bindings reach. For modules with weak set references, a first
+   walk without those edges determines which targets are independently reached and bound.
 5. `scopePlan` orders the reached keys of a scope (dependencies first, then the order of
    definition) and builds one `step` per key. The step of a subcontext holds the plan of a run.
 6. `execute` runs the steps into a new `Locator`. A provider is invoked through `Locator.call`,

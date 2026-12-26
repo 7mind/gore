@@ -52,7 +52,7 @@ A set key is always bound. Each of its element bindings is examined on its own:
 
 | State of the element | Outcome |
 | --- | --- |
-| satisfied | a member |
+| satisfied | a member, subject to the weak reference rule below |
 | contradicted | not a member |
 | undetermined | planning fails |
 
@@ -63,14 +63,23 @@ listed in that order too. A mutator whose key has no selected definition is an e
 ## Reachability
 
 Resolution starts at the roots. The dependencies of a key are those of its selected definition, of
-its applied mutators and of its member elements; only keys reached this way are resolved. A
+its applied mutators and of its strong member elements; only keys reached this way are resolved. A
 conflict, an undetermined element or a missing binding on a key that is not reached is not an error
 and is not looked at.
 
 Planning does not stop at the first failure: a failed key is recorded, its dependencies are not
 followed, and everything reached through other bindings is still resolved.
 
-If the selected bindings depend on each other in a circle, planning fails and reports the circle.
+`Many[T]().Weak(key)` is a weak reference. It never makes `key` reachable. Once all strong paths
+have been followed, the element is a member if its condition holds and its target is reached and
+bound in this scope. An import, a fallback to an enclosing scope and a caller-supplied local are
+not bindings here. A missing or ambiguous target that only weak references mention is harmless.
+An unset axis of the element itself is still an error on a reached set.
+
+Each retained reference then acts like `Ref(key)`: it orders the set after the target, takes the
+same instance after modifications and keeps its position among the elements. If the selected
+bindings depend on each other in a circle, including through retained references, planning fails
+and reports the circle.
 
 ## Unbound keys
 
@@ -112,7 +121,8 @@ Planning under a partial activation is legitimate, and two facts about it hold. 
 
 - Completing an activation under which planning succeeded never gives a key another binding and
   never reaches a new key. The only possible change: a definition that was selected by rule 2 while
-  undetermined becomes contradicted, and its key becomes unbound.
+  undetermined becomes contradicted, and its key becomes unbound. A weak reference to a
+  target that loses its binding no longer contributes a member.
 - So when no selected definition is undetermined, the plan is the plan of every completion. The
   planner reports the definitions it selected while undetermined.
 
@@ -146,6 +156,11 @@ its completions. Several exclusions can forbid all of them only together; that i
 for a permitted completion before anything is concluded, and without one nothing is concluded:
 neither a failure nor that the dependencies are reached.
 
+For a weak element the verifier intersects the regions where the set is reached and the element's
+condition holds with those where a strong path binds the target. An edge exists only in such an
+intersection with a permitted completion. Reaching both keys under different activations does not
+suffice. Each attempted intersection counts against the budget.
+
 A cycle in the union of all possible dependencies is a failure only if one activation selects all
 its edges. After the pass above, the keys that can depend on each other at all are searched depth
 first under the partial activations that reach them, refining as before; a key met again on the
@@ -166,7 +181,8 @@ which is not a success.
   permitted activation selects it. Typical cases are a default beside bindings for every choice of
   an axis, and a binding whose tags never hold where its key is needed. A binding whose tags the
   exclusions forbid is not reported, and neither are the bindings of keys that the roots never
-  reach. By default an unused binding fails verification.
+  reach. Weak elements are optional and never listed as unused. By default an unused binding
+  fails verification.
 
 ### The upstream verifier
 
@@ -201,9 +217,10 @@ replays them without a JVM:
 | any other difference | 0 |
 
 The modules have up to 10 keys and 4 axes of 2 or 3 choices; they contain definitions, set elements
-and mutators, and no cycles. The corpus says nothing about cycles, subcontexts, modules with
-elements that share an implementation, or mutators of a key that can lose its definition: the port
-defines those differently or upstream handles them by other means.
+and mutators, and no cycles. The corpus says nothing about weak references, cycles, subcontexts,
+modules with elements that share an implementation, or mutators of a key that can lose its
+definition. Weak references are checked separately in `weak_test.go` and in the comparison with
+exhaustive planning.
 
 In the 3,574 cases the corpus cannot show whether upstream would also have failed for a reason this
 port agrees with; the refusal hides it.

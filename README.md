@@ -197,6 +197,19 @@ distage.Many[HealthCheck]().
 distage.Modify[*slog.Logger]().By(func(log *slog.Logger) *slog.Logger { return log.With("app", "shop") }),
 ```
 
+`Ref` adds a component by key and makes the set depend on it. `Weak` adds the same instance only
+if another path from the roots already needs it. For example, an HTTP server can take `[]Route`
+without starting the admin API unless a selected role also needs `*AdminAPI`:
+
+```go
+distage.Many[Route]().
+	Ref(distage.KeyOf[*Health]()).
+	Weak(distage.KeyOf[*AdminAPI]())
+```
+
+A weak target must be bound in this scope. A value from a parent locator or a caller-supplied
+local does not count. A retained member participates in dependency ordering and cycle checks.
+
 ### Named dependencies
 
 Parameters of a Go function have no names that a library could read. A named dependency is declared
@@ -328,7 +341,7 @@ would give, computed without enumerating them. A report lists
 - every distinct failure, as planning reports it, with the partial activation that causes it and a
   complete activation to reproduce it;
 - bindings that could apply and are never selected. They fail verification unless `AllowUnused` is
-  given;
+  given. Weak elements are optional and are not listed as unused;
 - whether the work stopped at its `Budget`. An incomplete report is not a success.
 
 ## Roles
@@ -487,8 +500,8 @@ Deliberate differences:
 The role launcher and its command-line parser are ported from distage-framework; see
 [Roles](#roles) above and [docs/roles.md](docs/roles.md).
 
-Not ported: weak references in sets, auto-sets, `Roots.Everything`, locator privacy, integration
-checks, by-name parameters, automatic implementations of interfaces, effect types, configuration
+Not ported: auto-sets, `Roots.Everything`, locator privacy, integration checks, by-name
+parameters, automatic implementations of interfaces, effect types, configuration
 binding, plugins and the testkit.
 
 [docs/design-decisions.md](docs/design-decisions.md) gives the reasons and the rejected
@@ -566,7 +579,7 @@ make record    # record the corpus again from Scala distage (scala-cli, network)
 - Provisioning is sequential: components are constructed one after another.
 - Dependency cycles are rejected, not resolved.
 - The recorded corpus covers bindings, set elements and modifications in small acyclic modules. It
-  does not cover subcontexts.
+  does not cover weak references or subcontexts.
 - The role launcher reads no configuration files. An application declares options of its command
   line instead.
 

@@ -1,5 +1,7 @@
 package solver
 
+import "slices"
+
 // Status of a key in a [Solution].
 type Status uint8
 
@@ -109,6 +111,7 @@ type resolution struct {
 	def          int32
 	mutators     []int32
 	members      []int32
+	weak         []int32 // tag satisfied, membership depends on strong reachability
 	undetermined bool
 	issues       []Issue
 	// split is the axis on which the outcome is not yet decided; only in split mode.
@@ -128,7 +131,11 @@ func (c *Compiled) resolve(key int32, act Activation, splitMode bool) resolution
 		for _, e := range c.elems[key] {
 			switch st, axis := Eval(p.Bindings[e].Tags, act); st {
 			case Satisfied:
-				r.members = append(r.members, e)
+				if p.Bindings[e].Kind == WeakElement {
+					r.weak = append(r.weak, e)
+				} else {
+					r.members = append(r.members, e)
+				}
 			case Undetermined:
 				if splitMode {
 					return resolution{def: None, split: axis}
@@ -137,7 +144,7 @@ func (c *Compiled) resolve(key int32, act Activation, splitMode bool) resolution
 			}
 		}
 		if len(r.issues) > 0 {
-			r.status, r.members = Failed, nil
+			r.status, r.members, r.weak = Failed, nil, nil
 		}
 		return r
 	}
@@ -245,11 +252,34 @@ func (c *Compiled) dependencies(key int32, r *resolution, visit func(dep int32))
 	}
 }
 
+// strongReach resolves the graph without weak edges. Looking at the keys visited so far in
+// Solve instead would make membership depend on the order in which the roots are visited.
+func (c *Compiled) strongReach(act Activation) []Status {
+	status := make([]Status, c.p.Keys)
+	var visit func(int32)
+	visit = func(key int32) {
+		if status[key] != Unreached {
+			return
+		}
+		r := c.resolve(key, act, false)
+		status[key] = r.status
+		c.dependencies(key, &r, visit)
+	}
+	for _, root := range c.p.Roots {
+		visit(root)
+	}
+	return status
+}
+
 // Solve plans the roots under an activation, which may be partial. It does not stop at the first
 // failure: a failed key is recorded and the keys reached through other bindings are still resolved.
 func (c *Compiled) Solve(act Activation) (*Solution, error) {
 	if err := c.checkActivation(act); err != nil {
 		return nil, err
+	}
+	var strong []Status
+	if len(c.weak) != 0 {
+		strong = c.strongReach(act)
 	}
 	n := c.p.Keys
 	s := &Solution{
@@ -291,6 +321,14 @@ func (c *Compiled) Solve(act Activation) (*Solution, error) {
 		s.Parent[key] = parent
 
 		r := c.resolve(key, act, false)
+		if len(r.weak) != 0 {
+			for _, e := range r.weak {
+				if strong[c.p.Bindings[e].Deps[0]] == Bound {
+					r.members = append(r.members, e)
+				}
+			}
+			slices.Sort(r.members) // binding indices are declaration order
+		}
 		s.Status[key], s.Def[key], s.Mutators[key], s.Members[key] = r.status, r.def, r.mutators, r.members
 		s.Issues = append(s.Issues, r.issues...)
 		if r.undetermined {

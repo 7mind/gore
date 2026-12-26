@@ -51,6 +51,8 @@ const (
 	Mutate
 	// Element adds one element to a set key.
 	Element
+	// WeakElement contributes its sole dependency only where it is independently bound.
+	WeakElement
 )
 
 // Binding is one alternative for a key.
@@ -86,6 +88,7 @@ type Compiled struct {
 	defs  [][]int32
 	muts  [][]int32
 	elems [][]int32
+	weak  []int32 // indices of weak element bindings
 }
 
 // Problem returns the problem the receiver was compiled from. It must not be modified.
@@ -147,7 +150,13 @@ func Compile(p *Problem) (*Compiled, error) {
 				bad("binding %d mutates the set key %d", i, b.Key)
 			}
 			c.muts[b.Key] = append(c.muts[b.Key], int32(i))
-		case Element:
+		case Element, WeakElement:
+			if b.Kind == WeakElement {
+				c.weak = append(c.weak, int32(i))
+				if len(b.Deps) != 1 {
+					bad("weak element %d must refer to exactly one key", i)
+				}
+			}
 			if !p.IsSet[b.Key] {
 				bad("binding %d is an element of key %d, which is not a set", i, b.Key)
 			}

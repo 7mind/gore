@@ -93,8 +93,8 @@ type Report struct {
 	// Unused lists the bindings that no permitted activation selects although they could apply:
 	// a default that more specific bindings always override, or a binding whose condition never
 	// holds where its key is needed. Bindings of keys the roots never need are not looked at;
-	// bindings whose condition the exclusions forbid, and bindings named in a failure, are left
-	// out. Unless AllowUnused was given, an unused binding makes the report fail.
+	// weak elements, bindings whose condition the exclusions forbid, and bindings named in a
+	// failure are left out. Unless AllowUnused was given, an unused binding makes the report fail.
 	Unused []Binding
 	// Incomplete is set when the budget was exhausted. Nothing is proved then, whatever the
 	// other fields say.

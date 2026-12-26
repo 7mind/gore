@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"errors"
 	"fmt"
+	"iter"
 	"strconv"
 	"strings"
 )
@@ -48,7 +49,7 @@ type Verdict struct {
 	// Unused lists the bindings that are never selected although they could be: the key is
 	// reached under some permitted complete activation, and some permitted complete activation
 	// satisfies the tags of the binding. A binding whose tags the exclusions forbid altogether is
-	// not listed. Unused is nil when the verdict is incomplete.
+	// not listed. Weak elements are optional and never listed. Unused is nil when incomplete.
 	Unused []int32
 	// Incomplete is set when the budget was exhausted. The absence of findings then proves nothing.
 	Incomplete bool
@@ -84,6 +85,8 @@ type verifier struct {
 	// reach holds, per key, the partial activations under which the key is reached, as an
 	// antichain: none of them subsumes another
 	reach [][]entry
+	// For the two ends of each weak edge: where a strong path selects a local binding.
+	bound map[int32][]Activation
 	// rank orders the keys so that, cycles apart, a key comes before what it may depend on
 	rank   []int32
 	succ   [][]int32
@@ -155,6 +158,13 @@ func (c *Compiled) Verify(o VerifyOptions) (*Verdict, error) {
 		vf.budget = DefaultBudget
 	}
 	vf.queue.rank = vf.rank
+	if len(c.weak) != 0 {
+		vf.bound = make(map[int32][]Activation)
+		for _, e := range c.weak {
+			b := c.p.Bindings[e]
+			vf.bound[b.Key], vf.bound[b.Deps[0]] = nil, nil
+		}
+	}
 	vf.order()
 
 	empty := make(Activation, len(c.p.Axes))
@@ -178,12 +188,19 @@ func (c *Compiled) Verify(o VerifyOptions) (*Verdict, error) {
 			vf.examine(key, cube)
 		}
 	}
+	// Only now are all strong paths known, including ones from other roots.
+	if !vf.stopped {
+		vf.markWeakMembers()
+	}
 	if !vf.stopped {
 		vf.cycles()
 	}
 	if !vf.stopped {
 		for i, b := range c.p.Bindings {
 			if !vf.v.Reached[b.Key] || vf.v.Used[i] {
+				continue
+			}
+			if b.Kind == WeakElement {
 				continue
 			}
 			// could the binding apply at all, as far as the exclusions go?
@@ -379,8 +396,56 @@ func (vf *verifier) examine(key int32, cube Activation) {
 	for _, e := range r.members {
 		vf.v.Used[e] = true
 	}
+	if _, target := vf.bound[key]; target && r.status == Bound {
+		vf.bound[key] = append(vf.bound[key], cube)
+	}
 	// the dependencies are reached wherever this selection holds
 	vf.c.dependencies(key, &r, func(dep int32) { vf.add(dep, cube) })
+}
+
+func (vf *verifier) markWeakMembers() {
+elements:
+	for _, e := range vf.c.weak {
+		b := vf.c.p.Bindings[e]
+		for _, cube := range vf.bound[b.Key] {
+			if vf.stopped {
+				return
+			}
+			if st, _ := Eval(b.Tags, cube); st != Satisfied {
+				continue
+			}
+			for range vf.weakRegions(b.Deps[0], cube) {
+				vf.v.Used[e] = true
+				continue elements
+			}
+		}
+	}
+}
+
+// Intersect a path to the set (including the element's tags) with each independent
+// path that binds the target. Usage needs one witness; cycles need every intersection.
+func (vf *verifier) weakRegions(target int32, cube Activation) iter.Seq[Activation] {
+	return func(yield func(Activation) bool) {
+	regions:
+		for _, bound := range vf.bound[target] {
+			if !vf.spend() {
+				return
+			}
+			joint := append(Activation(nil), cube...)
+			for axis, ch := range bound {
+				if ch == Unset {
+					continue
+				}
+				if joint[axis] != Unset && joint[axis] != ch {
+					continue regions
+				}
+				joint[axis] = ch
+			}
+			if _, ok := vf.permitted(joint); ok && !yield(joint) {
+				return
+			}
+		}
+	}
 }
 
 // ---- cycles ----
@@ -495,6 +560,14 @@ func (vf *verifier) cycles() {
 				walk(dep, cube)
 			}
 		})
+		for _, e := range r.weak {
+			target := vf.c.p.Bindings[e].Deps[0]
+			if comp[target] == comp[key] {
+				for joint := range vf.weakRegions(target, cube) {
+					walk(target, joint)
+				}
+			}
+		}
 		path = path[:len(path)-1]
 		onPath[key] = false
 		if !vf.stopped {

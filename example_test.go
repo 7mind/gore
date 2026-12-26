@@ -155,6 +155,28 @@ func ExampleMany() {
 	// always | Hi set
 }
 
+// The set includes the casual greeter only when the application also needs it.
+func ExampleSetDSL_Weak() {
+	module := distage.ModuleOf(
+		distage.Make[casual]().FromValue(casual{}),
+		distage.Many[Greeter]().Weak(distage.KeyOf[casual]()),
+	)
+	inj := distage.NewInjector()
+	if err := inj.Run(ctx, module, distage.Activation{}, func(gs []Greeter) {
+		fmt.Println(len(gs))
+	}); err != nil {
+		panic(err)
+	}
+	if err := inj.Run(ctx, module, distage.Activation{}, func(gs []Greeter, _ casual) {
+		fmt.Println(gs[0].Greet("Ada"))
+	}); err != nil {
+		panic(err)
+	}
+	// Output:
+	// 0
+	// Hi Ada
+}
+
 // A modification transforms a component after it was made, wherever it was bound. It names its
 // dependencies like a constructor does; its first parameter is the component.
 func ExampleModify() {

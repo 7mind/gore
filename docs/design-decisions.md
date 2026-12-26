@@ -94,6 +94,13 @@ mistake. `Verify` takes `Provided` for keys that will come from outside.
 **Cycles are errors.** Upstream resolves them with runtime proxies. Go has none, and a cycle among
 constructors is usually a design mistake that a factory or a subcontext expresses better.
 
+**Weak set references are decided at planning time.** Looking up a component while building the
+set would make membership depend on which component happened to be constructed first. The solver
+first finds the bindings reached without weak references, then retains just the references to
+those bindings. Verification uses the same rule within each activation. A weak element that is
+never retained is not an unused binding: an application may include the registration without any
+of the roles that use it.
+
 **The order of construction is defined.** Every step comes after its dependencies; among the steps
 that could come next, the one that the module defines first. Elements of a set and modifications
 are applied in the order of their definition. Upstream leaves the order of modifications open.
@@ -232,8 +239,8 @@ path.
 
 ## Not ported
 
-Weak references in sets, auto-sets, `Roots.Everything`, locator privacy, integration checks,
-by-name parameters, automatic implementations of interfaces, effect types, configuration binding,
+Auto-sets, `Roots.Everything`, locator privacy, integration checks, by-name parameters,
+automatic implementations of interfaces, effect types, configuration binding,
 plugins and the testkit. Cycle proxies will not be ported.
 
 ## Known limits

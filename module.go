@@ -134,7 +134,7 @@ func (m Module) Validate() error {
 func (m Module) definitionErrors(space *axisSpace) []error {
 	var errs []error
 	single := map[Key]*Binding{}   // first MakeBinding of the key
-	set := map[Key]*Binding{}      // first SetBinding or ElementBinding of the key
+	set := map[Key]*Binding{}      // first set declaration or element of the key
 	modified := map[Key]*Binding{} // first ModifyBinding of the key
 	for _, b := range m.bs {
 		space.add(b.Tags)
@@ -149,7 +149,7 @@ func (m Module) definitionErrors(space *axisSpace) []error {
 		}
 		byKind := single
 		switch b.Kind {
-		case SetBinding, ElementBinding:
+		case SetBinding, ElementBinding, WeakElementBinding:
 			byKind = set
 		case ModifyBinding:
 			byKind = modified
